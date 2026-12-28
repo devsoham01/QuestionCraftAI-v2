@@ -1,0 +1,447 @@
+/* QuestionCraft AI — Realistic A4 Preview & Exact Print Stylesheet */
+
+/* Base physical A4 metrics: 210mm x 297mm @ 96dpi ≈ 793.7px x 1122.5px */
+.a4-measure-host {
+  position: fixed;
+  left: -99999px;
+  top: 0;
+  width: 210mm;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: -1;
+}
+
+.a4-pages-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+  transform-origin: top center;
+}
+
+.a4-page {
+  width: 210mm;
+  height: 297mm;
+  background: #ffffff;
+  color: #111417;
+  box-shadow: var(--shadow-paper);
+  border-radius: 2px;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+  box-sizing: border-box;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Font Modes */
+.a4-font-serif {
+  font-family: var(--font-serif-en);
+}
+
+.a4-font-sans {
+  font-family: var(--font-sans-bn);
+}
+
+.a4-font-bilingual {
+  font-family: 'Source Serif 4', 'Noto Serif Bengali', 'Noto Sans Bengali', Georgia, serif;
+}
+
+/* Margin Presets */
+.a4-margin-narrow {
+  padding: 11mm 12mm 10mm;
+}
+
+.a4-margin-normal {
+  padding: 15mm 16mm 12mm;
+}
+
+.a4-margin-wide {
+  padding: 19mm 20mm 14mm;
+}
+
+/* Running Header (pages 2+) */
+.a4-running-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 8.5pt;
+  color: #4a5258;
+  border-bottom: 0.75pt solid #8c949a;
+  padding-bottom: 2.5mm;
+  margin-bottom: 4.5mm;
+  flex-shrink: 0;
+}
+
+/* Content Body */
+.a4-content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Footer */
+.a4-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 8.5pt;
+  color: #4a5258;
+  border-top: 0.75pt solid #a6adb3;
+  padding-top: 2.5mm;
+  margin-top: 4mm;
+  flex-shrink: 0;
+}
+
+.a4-footer-center {
+  font-weight: 600;
+  color: #1f2428;
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* Exam Paper Letterhead */
+.paper-letterhead {
+  text-align: center;
+  border-bottom: 1.8pt solid #111417;
+  padding-bottom: 3.5mm;
+  margin-bottom: 3.5mm;
+  position: relative;
+}
+
+.paper-letterhead::after {
+  content: '';
+  display: block;
+  border-bottom: 0.6pt solid #111417;
+  margin-top: 3mm;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -2.2pt;
+}
+
+.paper-code-badge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  border: 0.8pt solid #333;
+  padding: 1mm 2.5mm;
+  font-size: 8pt;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.paper-institution {
+  font-size: 16pt;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: #0b0e11;
+  line-height: 1.25;
+}
+
+.paper-address {
+  font-size: 9pt;
+  color: #3d444a;
+  margin-top: 0.8mm;
+}
+
+.paper-exam-title {
+  font-size: 12pt;
+  font-weight: 700;
+  margin-top: 2mm;
+  color: #111417;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* Exam Metadata Grid */
+.paper-meta-grid {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 3.2mm;
+  margin-bottom: 3.5mm;
+  font-size: 9.5pt;
+}
+
+.paper-meta-grid td {
+  padding: 1.3mm 2mm;
+  border: 0.6pt solid #6a7278;
+  vertical-align: middle;
+}
+
+.paper-meta-label {
+  font-weight: 700;
+  color: #1a1f24;
+  white-space: nowrap;
+}
+
+/* General Instructions */
+.paper-instructions {
+  border: 0.75pt solid #8b9298;
+  background: #fafafa;
+  padding: 2.5mm 4mm;
+  margin-bottom: 4.5mm;
+  font-size: 9pt;
+  line-height: 1.48;
+}
+
+.paper-instructions-title {
+  font-weight: 700;
+  text-decoration: underline;
+  margin-bottom: 1mm;
+  font-size: 9.2pt;
+}
+
+.paper-instructions ol,
+.paper-instructions ul {
+  margin: 0;
+  padding-left: 5mm;
+}
+
+.paper-instructions li {
+  margin-bottom: 0.5mm;
+}
+
+/* Section Heading */
+.paper-section-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  border-bottom: 1pt solid #1d2226;
+  padding-bottom: 1mm;
+  margin-top: 4mm;
+  margin-bottom: 2.6mm;
+  break-after: avoid;
+}
+
+.paper-section-title {
+  font-size: 11pt;
+  font-weight: 700;
+  color: #0e1114;
+}
+
+.paper-section-subtitle {
+  font-size: 9pt;
+  font-style: italic;
+  color: #363c42;
+  margin-top: 0.6mm;
+}
+
+.paper-section-total {
+  font-size: 9.2pt;
+  font-weight: 700;
+  white-space: nowrap;
+  color: #1a1f24;
+}
+
+/* Individual Question Block */
+.paper-q-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 2.2mm;
+  margin-bottom: 3.1mm;
+  font-size: 10pt;
+  line-height: 1.5;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.paper-q-number {
+  font-weight: 700;
+  min-width: 6.5mm;
+  flex-shrink: 0;
+}
+
+.paper-q-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.paper-q-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.paper-q-marks {
+  font-weight: 700;
+  font-size: 9.5pt;
+  white-space: nowrap;
+  min-width: 11mm;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+/* MCQ Options */
+.paper-mcq-options {
+  display: grid;
+  gap: 1.2mm 4mm;
+  margin-top: 1.4mm;
+  font-size: 9.6pt;
+  line-height: 1.42;
+}
+
+.paper-mcq-1col {
+  grid-template-columns: 1fr;
+}
+
+.paper-mcq-2col {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.paper-mcq-4col {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.paper-mcq-opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 1.4mm;
+  break-inside: avoid;
+}
+
+.paper-mcq-label {
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+/* Sub-questions */
+.paper-sub-list {
+  margin-top: 1.4mm;
+  display: flex;
+  flex-direction: column;
+  gap: 1.2mm;
+}
+
+.paper-sub-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 2mm;
+  font-size: 9.6pt;
+}
+
+.paper-sub-label {
+  font-weight: 600;
+  min-width: 7mm;
+  flex-shrink: 0;
+}
+
+.paper-sub-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.paper-sub-marks {
+  font-weight: 600;
+  font-size: 9pt;
+  white-space: nowrap;
+  color: #252b30;
+}
+
+/* Match the Following Table */
+.paper-match-table {
+  width: 96%;
+  border-collapse: collapse;
+  margin-top: 1.8mm;
+  font-size: 9.4pt;
+}
+
+.paper-match-table th,
+.paper-match-table td {
+  border: 0.6pt solid #555c61;
+  padding: 1.3mm 2.5mm;
+  text-align: left;
+  vertical-align: top;
+}
+
+.paper-match-table th {
+  background: #f2f2f2;
+  font-weight: 700;
+}
+
+.paper-tf-hint {
+  font-size: 8.8pt;
+  color: #4a5258;
+  font-style: italic;
+  margin-left: 2mm;
+}
+
+.paper-end-marker {
+  text-align: center;
+  font-size: 9pt;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #2f363b;
+  margin-top: 6mm;
+  padding-top: 2mm;
+}
+
+/* Print Rules — Exact 1:1 Vector A4 Output */
+@page {
+  size: A4 portrait;
+  margin: 0;
+}
+
+@media print {
+  html,
+  body,
+  #root {
+    height: auto !important;
+    width: 210mm !important;
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .no-print,
+  .sidebar,
+  .mobile-topbar,
+  .sidebar-backdrop,
+  .page-header,
+  .builder-editor-pane,
+  .preview-toolbar,
+  .toast-container,
+  .a4-measure-host {
+    display: none !important;
+  }
+
+  .app-shell,
+  .main-area,
+  .builder-layout,
+  .builder-preview-pane,
+  .preview-scroll {
+    display: block !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+    max-height: none !important;
+    overflow: visible !important;
+    border: 0 !important;
+    width: 210mm !important;
+  }
+
+  .a4-pages-stack {
+    transform: none !important;
+    gap: 0 !important;
+    display: block !important;
+  }
+
+  .a4-page {
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    margin: 0 !important;
+    width: 210mm !important;
+    height: 297mm !important;
+    page-break-after: always;
+    break-after: page;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .a4-page:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+}

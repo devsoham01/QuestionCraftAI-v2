@@ -1,0 +1,459 @@
+import type {
+  MCQOption,
+  MatchPair,
+  Question,
+  QuestionType,
+  SubQuestion,
+} from '../types';
+import {
+  bengaliToLatinDigits,
+  createId,
+  detectLanguage,
+} from './textHelpers';
+
+/**
+ * Bilingual (English + Bengali) automatic question detector & classifier.
+ * Handles:
+ *  - Numbered starts: 1., 2), Q1., Q.2, ১., ২), প্রশ্ন ১:
+ *  - Marks extraction: [2], (5 marks), Marks: 2, 2×5=10, [২], (৫ নম্বর)
+ *  - Inline and multi-line MCQ options: A./(a)/a)/ক./(ক)/খ./গ./ঘ.
+ *  - Sub-questions: (a), (b), (i), (ii), (ক), (খ)
+ *  - Fill in the blanks, True/False, Match the following, Short, Long, Numbered, Multi-part
+ */
+
+const QUESTION_START_RE =
+  /^\s*(?:(?:Q(?:uestion)?\.?\s*|প্রশ্ন\s*)?([0-9০-৯]{1,3})\s*[.):।\-]\s+|(?:Q(?:uestion)?\s*([0-9০-৯]{1,3}))\s+)(.+)$/i;
+
+const SECTION_HEADER_RE =
+  /^\s*(?:Section\s+[A-Z0-9]+|Part\s+[A-Z0-9IVX]+|Group\s+[A-Z0-9]+|বিভাগ\s*[ক-ঙA-Z০-৯]+|[ক-ঙ]\s*বিভাগ|General\s+Instructions?|Instructions?:|নির্দেশাবলী|সাধারণ\s*নির্দেশ)/i;
+
+const METADATA_SKIP_RE =
+  /^\s*(?:Time\s*:|Full\s*Marks\s*:|Total\s*Marks\s*:|Duration\s*:|Subject\s*:|Class\s*:|Semester\s*:|Name\s*:|Roll\s*:|Date\s*:|সময়\s*:|পূর্ণমান\s*:|বিষয়\s*:|শ্রেণি\s*:)/i;
+
+// Single-line option start regex (Latin A-E / a-e or Bengali ক-ঙ)
+const OPTION_LINE_RE =
+  /^\s*(?:\(([A-Ea-eক-ঙ])\)|([A-Ea-eক-ঙ])[.)।:])\s+(.+)$/;
+
+// Sub-question start regex: (i), (ii), i., ii., (a), (b), (ক), (খ)
+const SUB_Q_LINE_RE =
+  /^\s*(?:\(([ivxIVX]{1,4}|[a-h]|[ক-ছ])\)|([ivxIVX]{1,4}|[ক-ছ])[.)])\s+(.+)$/;
+
+// Inline MCQ marker regex for splitting lines like: "A. HTML   B. Python   C. CSS   D. SQL"
+const INLINE_LATIN_MARKER_RE = /(?:^|\s{1,})(?:\(([A-Ea-e])\)|([A-Ea-e])[.):])\s+/g;
+const INLINE_BN_MARKER_RE = /(?:^|\s{1,})(?:\(([ক-ঙ])\)|([ক-ঙ])[.)।:])\s+/g;
+
+const FILL_BLANK_RE = /(?:_{2,}|\.{4,}|…{2,}|fill\s+in\s+the\s+blanks?|শূন্যস্থান)/i;
+const TRUE_FALSE_RE =
+  /(?:\btrue\s*(?:\/|or)\s*false\b|\[\s*T\s*\/\s*F\s*\]|\(\s*T\s*\/\s*F\s*\)|সত্য\s*(?:\/|ও|অথবা|বা)\s*মিথ্যা|শুদ্ধ\s*(?:\/|বা)\s*অশুদ্ধ)/i;
+const MATCH_RE =
+  /(?:\bmatch\s+the\s+following\b|\bcolumn\s*[-:]?\s*[ab12]\b|\blist\s+i\b.*\blist\s+ii\b|মিল\s*করো|মিল\s*কর|স্তম্ভ\s*মেলানো|ডান\s*স্তম্ভ|বাম\s*স্তম্ভ)/i;
+const LONG_HINT_RE =
+  /(?:\bexplain\b|\bdescribe\b|\bdiscuss\b|\bderive\b|\bessay\b|\bwrite\s+(?:a\s+)?(?:note|paragraph|letter|detailed|long|about)\b|\belaborate\b|\bjustify\b|\bcompare\s+and\s+contrast\b|ব্যাখ্যা\s*কর|বর্ণনা\s*কর|আলোচনা\s*কর|প্রমাণ\s*কর|রচনা\s*লেখ|টীকা\s*লেখ|পার্থক্য\s*লেখ|বিশ্লেষণ\s*কর)/i;
+
+/** Extracts marks like [2], (5 marks), 2 marks, [২], (৫ নম্বর) from a line and returns clean line + marks */
+function extractMarks(text: string): { clean: string; marks?: number } {
+  const patterns: RegExp[] = [
+    /[\[(]\s*([0-9০-৯]+(?:\.[0-9০-৯]+)?)\s*(?:marks?|pts?|m|নম্বর|মান)?\s*[\])]\s*$/i,
+    /\s*[-—–]\s*([0-9০-৯]+(?:\.[0-9০-৯]+)?)\s*(?:marks?|নম্বর|মান)\s*$/i,
+    /\bmarks?\s*[:=-]\s*([0-9০-৯]+(?:\.[0-9০-৯]+)?)\s*$/i,
+    /(?:নম্বর|মান)\s*[:=-]\s*([0-9০-৯]+(?:\.[0-9০-৯]+)?)\s*$/i,
+    /\s*\[\s*([0-9০-৯]+)\s*[x×*]\s*([0-9০-৯]+)\s*=\s*([0-9০-৯]+)\s*\]\s*$/i,
+  ];
+
+  for (let i = 0; i < patterns.length; i++) {
+    const match = text.match(patterns[i]);
+    if (match) {
+      let value: number;
+      if (i === 4 && match[3]) {
+        value = parseFloat(bengaliToLatinDigits(match[3]));
+      } else {
+        value = parseFloat(bengaliToLatinDigits(match[1]));
+      }
+      if (Number.isFinite(value) && value > 0 && value <= 200) {
+        return {
+          clean: text.slice(0, match.index).trim(),
+          marks: value,
+        };
+      }
+    }
+  }
+  return { clean: text.trim() };
+}
+
+/** Splits an inline line containing >=2 MCQ option markers (e.g. "A. HTML  B. Python  C. CSS  D. SQL") */
+function splitInlineOptions(line: string): { prefix: string; options: MCQOption[] } | null {
+  const tryRegex = (re: RegExp, validSeq: string[]): { prefix: string; options: MCQOption[] } | null => {
+    re.lastIndex = 0;
+    const hits: Array<{ label: string; start: number; contentStart: number }> = [];
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(line)) !== null) {
+      const label = (m[1] || m[2] || '').trim();
+      if (!label) continue;
+      const normalized = validSeq.includes(label.toUpperCase())
+        ? label.toUpperCase()
+        : validSeq.includes(label)
+          ? label
+          : '';
+      if (!normalized) continue;
+      hits.push({ label: normalized, start: m.index, contentStart: re.lastIndex });
+    }
+
+    if (hits.length < 2) return null;
+    // Verify markers look like an ordered option set (starts at A/ক or strictly increasing indices)
+    const firstIdx = validSeq.indexOf(hits[0].label);
+    const secondIdx = validSeq.indexOf(hits[1].label);
+    if (firstIdx === -1 || secondIdx <= firstIdx) return null;
+    if (hits.length === 2 && !(firstIdx === 0 && secondIdx === 1) && !(firstIdx === 2 && secondIdx === 3)) {
+      return null;
+    }
+
+    const prefix = line.slice(0, hits[0].start).trim();
+    const options: MCQOption[] = hits.map((hit, i) => {
+      const end = i + 1 < hits.length ? hits[i + 1].start : line.length;
+      return {
+        id: createId('opt'),
+        label: hit.label,
+        text: line.slice(hit.contentStart, end).trim(),
+      };
+    });
+
+    if (options.some((o) => o.text.length === 0)) return null;
+    return { prefix, options };
+  };
+
+  const latin = tryRegex(INLINE_LATIN_MARKER_RE, ['A', 'B', 'C', 'D', 'E']);
+  if (latin) return latin;
+  const bn = tryRegex(INLINE_BN_MARKER_RE, ['ক', 'খ', 'গ', 'ঘ', 'ঙ']);
+  if (bn) return bn;
+  return null;
+}
+
+/** Checks if a section heading gives a strong default type hint */
+function detectSectionTypeHint(headerLine: string): QuestionType | null {
+  const s = headerLine.toLowerCase();
+  if (/mcq|multiple\s*choice|choose\s+the\s+correct|tick\s+the\s+correct|বহুনির্বাচনী|সঠিক\s*উত্তর/.test(s)) {
+    return 'mcq';
+  }
+  const hasFill = /fill\s+in\s+the\s+blank|শূন্যস্থান/.test(s);
+  const hasTF = /true\s*(?:\/|or)\s*false|সত্য\s*(?:\/|বা|ও)\s*মিথ্যা/.test(s);
+  if (hasFill && hasTF) return null;
+  if (hasFill) return 'fill_blank';
+  if (hasTF) return 'true_false';
+  if (/match\s+the\s+following|column|মিল\s*কর|স্তম্ভ/.test(s)) return 'match';
+
+  const hasLong = /long\s+answer|essay|broad|descriptive|রচনামূলক|বড়\s*প্রশ্ন/.test(s);
+  const hasShort = /short\s+answer|briefly|সংক্ষিপ্ত/.test(s);
+  // Mixed "Short and Long Answer" sections let marks & keywords decide per question
+  if (hasLong && hasShort) return null;
+  if (hasLong) return 'long';
+  if (hasShort) return 'short';
+  return null;
+}
+
+interface RawBlock {
+  originalNumber?: string;
+  lines: string[];
+  sectionHint: QuestionType | null;
+  sectionName?: string;
+}
+
+function parseMatchPairs(lines: string[]): MatchPair[] {
+  const pairs: MatchPair[] = [];
+  for (const line of lines) {
+    // Handle formats like "1. CPU — Brain of computer" or "Hydrogen | H" or "(a) Light   (i) Lumen"
+    const sepMatch = line.match(/^(.+?)\s+(?:\|{1}|[-—–]{1,2}|=>|→|\t+|\s{3,})\s+(.+)$/);
+    if (sepMatch) {
+      const left = sepMatch[1].replace(/^(?:\(?[a-zA-Z0-9ক-ঙ]+\)?[.)]\s*)/, '').trim();
+      const right = sepMatch[2].replace(/^(?:\(?[ivxIVX0-9a-zA-Zক-ঙ]+\)?[.)]\s*)/, '').trim();
+      if (left && right) {
+        pairs.push({ id: createId('pair'), left, right });
+      }
+    }
+  }
+  return pairs;
+}
+
+function classifyQuestion(
+  stem: string,
+  options: MCQOption[],
+  subQuestions: SubQuestion[],
+  matchPairs: MatchPair[],
+  marks: number,
+  sectionHint: QuestionType | null
+): QuestionType {
+  if (options.length >= 2) return 'mcq';
+  if (MATCH_RE.test(stem) || matchPairs.length >= 2) return 'match';
+  if (TRUE_FALSE_RE.test(stem) || sectionHint === 'true_false') return 'true_false';
+  if (FILL_BLANK_RE.test(stem) || sectionHint === 'fill_blank') return 'fill_blank';
+  if (subQuestions.length >= 2) return 'multi_part';
+  if (marks >= 5 || LONG_HINT_RE.test(stem)) return 'long';
+  if (sectionHint === 'long' && marks > 3) return 'long';
+  if (sectionHint === 'short' || (marks > 0 && marks <= 3) || /\?/.test(stem) || /(?:define|what|who|when|where|name|list|state|why|how|কী|কে|কখন|কোথায়|কেন|কাকে\s*বলে|নাম\s*লেখ)/i.test(stem)) {
+    return 'short';
+  }
+  if (sectionHint && sectionHint !== 'mcq') return sectionHint;
+  return 'numbered';
+}
+
+function defaultMarksForType(type: QuestionType): number {
+  switch (type) {
+    case 'mcq':
+    case 'fill_blank':
+    case 'true_false':
+      return 1;
+    case 'short':
+      return 2;
+    case 'match':
+    case 'multi_part':
+      return 4;
+    case 'long':
+      return 5;
+    case 'numbered':
+    default:
+      return 2;
+  }
+}
+
+export interface ParseResult {
+  questions: Question[];
+  unassignedLines: string[];
+  sectionsFound: string[];
+}
+
+export function parseQuestionsFromText(rawText: string, sourceDocId?: string, sourceDocName?: string): ParseResult {
+  const lines = rawText
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((l) => l.trimEnd());
+
+  const blocks: RawBlock[] = [];
+  const unassignedLines: string[] = [];
+  const sectionsFound: string[] = [];
+
+  let currentBlock: RawBlock | null = null;
+  let currentSectionHint: QuestionType | null = null;
+  let currentSectionName: string | undefined;
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      // Blank line ends block ONLY if current block looks complete and next isn't an option; keep simple separator
+      continue;
+    }
+
+    // Check section header
+    if (SECTION_HEADER_RE.test(line)) {
+      if (currentBlock) {
+        blocks.push(currentBlock);
+        currentBlock = null;
+      }
+      const hint = detectSectionTypeHint(line);
+      if (hint) currentSectionHint = hint;
+      if (!/instruction|নির্দেশ/i.test(line)) {
+        currentSectionName = line.slice(0, 60);
+        sectionsFound.push(line);
+      }
+      continue;
+    }
+
+    // Skip top-level metadata headers if before first question
+    if (!currentBlock && METADATA_SKIP_RE.test(line)) {
+      unassignedLines.push(line);
+      continue;
+    }
+
+    // Detect start of a new numbered question
+    const qMatch = line.match(QUESTION_START_RE);
+    if (qMatch) {
+      // Guard: avoid mistaking an option line like "1. Option" inside a Match list as a separate question if we are actively in a Match block
+      const num = qMatch[1] || qMatch[2];
+      const rest = qMatch[3];
+      if (currentBlock) {
+        blocks.push(currentBlock);
+      }
+      currentBlock = {
+        originalNumber: num,
+        lines: [rest],
+        sectionHint: currentSectionHint,
+        sectionName: currentSectionName,
+      };
+      continue;
+    }
+
+    if (currentBlock) {
+      currentBlock.lines.push(line);
+    } else {
+      // If text has unnumbered question-like lines (e.g., ends with '?' or has inline options), still capture them
+      if (line.includes('?') || FILL_BLANK_RE.test(line) || splitInlineOptions(line)) {
+        currentBlock = {
+          lines: [line],
+          sectionHint: currentSectionHint,
+          sectionName: currentSectionName,
+        };
+      } else {
+        unassignedLines.push(line);
+      }
+    }
+  }
+
+  if (currentBlock) blocks.push(currentBlock);
+
+  const now = new Date().toISOString();
+  const questions: Question[] = [];
+
+  for (const block of blocks) {
+    const stemParts: string[] = [];
+    const options: MCQOption[] = [];
+    const subQuestions: SubQuestion[] = [];
+    const bodyForMatch: string[] = [];
+    let marksFound: number | undefined;
+    let inOptions = false;
+    let isMatchBlock = block.sectionHint === 'match' || MATCH_RE.test(block.lines[0] || '');
+
+    for (let li = 0; li < block.lines.length; li++) {
+      const line = block.lines[li].trim();
+      if (!line) continue;
+
+      // First try extracting marks from end of line
+      const { clean: lineWithoutMarks, marks: m } = extractMarks(line);
+      if (m !== undefined && marksFound === undefined && li === 0) {
+        marksFound = m;
+      }
+
+      // Check inline MCQ options on this line (e.g., "A. HTML  B. Python  C. CSS  D. SQL")
+      const inline = splitInlineOptions(lineWithoutMarks);
+      if (inline) {
+        if (inline.prefix) {
+          if (stemParts.length === 0 || !inOptions) {
+            stemParts.push(inline.prefix);
+          }
+        }
+        options.push(...inline.options);
+        inOptions = true;
+        continue;
+      }
+
+      // Check single-line option or sub-question (skip line 0 because line 0 is stem)
+      if (li > 0 && !isMatchBlock) {
+        const optMatch = lineWithoutMarks.match(OPTION_LINE_RE);
+        if (optMatch) {
+          const rawLabel = (optMatch[1] || optMatch[2] || '').trim();
+          const optText = optMatch[3].trim();
+          // Decide whether this is an MCQ option vs a sub-question:
+          // Sub-questions usually have marks [2], end with '?', or are longer imperatives when no MCQ hint is active
+          const hasSubMarks = m !== undefined;
+          const looksLikeLowerSubQ =
+            optMatch[1] !== undefined &&
+            /[a-z]/.test(rawLabel) &&
+            (hasSubMarks || optText.endsWith('?') || optText.length > 52) &&
+            block.sectionHint !== 'mcq' &&
+            options.length === 0;
+
+          if (looksLikeLowerSubQ) {
+            subQuestions.push({
+              id: createId('sub'),
+              label: `(${rawLabel})`,
+              text: optText,
+              marks: m ?? 1,
+            });
+            continue;
+          }
+
+          const label = /[a-z]/.test(rawLabel) ? rawLabel.toUpperCase() : rawLabel;
+          options.push({
+            id: createId('opt'),
+            label,
+            text: optText,
+          });
+          inOptions = true;
+          continue;
+        }
+
+        const subMatch = lineWithoutMarks.match(SUB_Q_LINE_RE);
+        if (subMatch) {
+          const rawLabel = (subMatch[1] || subMatch[2] || '').trim();
+          const subText = subMatch[3].trim();
+          subQuestions.push({
+            id: createId('sub'),
+            label: `(${rawLabel})`,
+            text: subText,
+            marks: m ?? 1,
+          });
+          continue;
+        }
+      }
+
+      if (m !== undefined && marksFound === undefined && li === block.lines.length - 1 && !inOptions) {
+        marksFound = m;
+      }
+
+      if (li > 0 && isMatchBlock) {
+        bodyForMatch.push(lineWithoutMarks);
+        continue;
+      }
+
+      if (inOptions && options.length > 0 && !lineWithoutMarks.includes('?')) {
+        // Append wrapped continuation line to the last option
+        options[options.length - 1].text = `${options[options.length - 1].text} ${lineWithoutMarks}`.trim();
+      } else {
+        stemParts.push(lineWithoutMarks);
+        if (MATCH_RE.test(lineWithoutMarks)) isMatchBlock = true;
+      }
+    }
+
+    const stem = stemParts.join(' ').replace(/\s{2,}/g, ' ').trim();
+    if (!stem && options.length === 0) continue;
+
+    // Fallback check: sometimes stem itself still holds "Question? A. ... B. ... C. ... D. ..."
+    let finalStem = stem;
+    if (options.length === 0) {
+      const splitStem = splitInlineOptions(stem);
+      if (splitStem && splitStem.prefix) {
+        finalStem = splitStem.prefix;
+        options.push(...splitStem.options);
+      }
+    }
+
+    const matchPairs = isMatchBlock ? parseMatchPairs(bodyForMatch) : [];
+    const tentativeType = classifyQuestion(
+      finalStem,
+      options,
+      subQuestions,
+      matchPairs,
+      marksFound ?? 0,
+      block.sectionHint
+    );
+
+    const subSum = subQuestions.reduce((acc, s) => acc + s.marks, 0);
+    const marks =
+      marksFound ??
+      (tentativeType === 'multi_part' && subSum > 0 ? subSum : defaultMarksForType(tentativeType));
+
+    const combinedText = [
+      finalStem,
+      ...options.map((o) => o.text),
+      ...subQuestions.map((s) => s.text),
+    ].join(' ');
+
+    questions.push({
+      id: createId('q'),
+      originalNumber: block.originalNumber,
+      type: tentativeType,
+      language: detectLanguage(combinedText),
+      text: finalStem,
+      options,
+      subQuestions,
+      matchPairs,
+      marks,
+      subject: undefined,
+      chapter: block.sectionName,
+      tags: [],
+      sourceDocId,
+      sourceDocName,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+
+  return { questions, unassignedLines, sectionsFound };
+}
