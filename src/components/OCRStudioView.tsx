@@ -768,7 +768,7 @@ export function OCRStudioView({
                   {upscaleInfo && (
                     <span className="badge badge-info">
                       {upscaleInfo.factor > 1.05
-                        ? `High-DPI ${upscaleInfo.factor}× (${upscaleInfo.width}×${upscaleInfo.height})`
+                        ? `Upscale ${upscaleInfo.factor}× (${upscaleInfo.width}×${upscaleInfo.height})`
                         : `${upscaleInfo.width}×${upscaleInfo.height} px`}
                     </span>
                   )}
@@ -863,7 +863,7 @@ export function OCRStudioView({
                             setSettings((s) => ({ ...s, highDpiUpscale: e.target.checked }))
                           }
                         />
-                        High-DPI Upscale (2–2.5×)
+                        Gentle Upscale (1.5–1.8×)
                       </label>
                       <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
                         <input

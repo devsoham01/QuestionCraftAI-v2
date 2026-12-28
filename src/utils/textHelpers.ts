@@ -116,121 +116,163 @@ export function splitStemSegments(stem: string): StemSegment[] {
   return segments.length > 0 ? segments : [{ kind: 'prose', content: stem }];
 }
 
-const DIRECT_CIRCLED_MCQ: Record<string, string> = {
-  'Ⓐ': '(A)', 'ⓐ': '(A)', '🅐': '(A)', '🅰': '(A)',
-  'Ⓑ': '(B)', 'ⓑ': '(B)', '🅑': '(B)', '🅱': '(B)',
-  'Ⓒ': '(C)', 'ⓒ': '(C)', '🅒': '(C)',
-  'Ⓓ': '(D)', 'ⓓ': '(D)', '🅓': '(D)',
-  'Ⓔ': '(E)', 'ⓔ': '(E)',
-};
+const CIRCLED_MCQ_CLASS = 'Ⓐⓐ🅐🅰Ⓑⓑ🅑🅱Ⓒⓒ🅒Ⓓⓓ🅓Ⓔⓔ®©@';
+const POSITIONAL_LABELS = ['(A)', '(B)', '(C)', '(D)', '(E)'];
+
+const LINE_START_CIRCLED_OPT_RE = new RegExp(
+  `^(\\s*)(?:\\(([${CIRCLED_MCQ_CLASS}])\\)|([${CIRCLED_MCQ_CLASS}])[.)]?)\\s*(\\S.*)$`
+);
+
+const LINE_START_EXPLICIT_OPT_RE =
+  /^(\s*)(?:\(([A-E])\)|([A-E])[.)])\s+(\S.*)$/;
+
+const INLINE_ANY_OPT_RE = new RegExp(
+  `(^|\\s{1,})(?:\\(([A-E${CIRCLED_MCQ_CLASS}])\\)|([${CIRCLED_MCQ_CLASS}])[.)]?|([A-E])[.)])\\s*(?=\\S)`,
+  'g'
+);
+
+const NUMERIC_QUESTION_RE =
+  /^\s*(?:(?:Q(?:uestion)?\.?\s*|প্রশ্ন\s*)?[0-9০-৯]{1,3}\s*[.):।\-]\s+|Q\.\s+|প্রশ্ন\s*[:\-]\s+)/i;
+
+function isShortOptionLineCandidate(rawLine: string): boolean {
+  const trimmed = rawLine.trim();
+  if (!trimmed || trimmed.length > 96) return false;
+  // Never treat numbered questions (8., 9., 10., ..., 14.) as option lines
+  if (NUMERIC_QUESTION_RE.test(trimmed)) return false;
+  // Never treat copyright notices (e.g., `© 2026 School Name`) as MCQ options
+  if (/^©\s*(?:19|20)\d{2}\b/.test(trimmed)) return false;
+  // Full question sentences ending with `?` are not option lines
+  if (/\?\s*$/.test(trimmed)) return false;
+  return LINE_START_CIRCLED_OPT_RE.test(rawLine) || LINE_START_EXPLICIT_OPT_RE.test(rawLine);
+}
 
 /**
- * Context-aware normalizer for corrupted circled MCQ markers at option positions:
- * Converts Ⓐ/Ⓑ/Ⓒ/Ⓓ, ®/©/@, and misplaced ৫) at option starts into clean (A), (B), (C), (D).
+ * Strict, option-grid-aware normalizer for circled MCQ markers:
+ * - Only normalizes circled glyphs (Ⓐ, Ⓑ, Ⓒ, Ⓓ, @, ®, ©) into (A)–(D) when they appear
+ *   inside an actual option grid:
+ *     1. 2 or more option markers on the same line (inline grid), OR
+ *     2. 2 or more consecutive short option lines (vertical grid).
+ * - Maps circled markers strictly positionally (1st → (A), 2nd → (B), 3rd → (C), 4th → (D))
+ *   while preserving any explicit (A)/(B)/(C)/(D) anchor letters already present.
+ * - Never touches question numbers (8, 9, 10, 11, 12, 13, 14) or standalone symbols.
  */
 function normalizeCircledMCQMarkers(lines: string[]): string[] {
-  const result: string[] = [];
-  // Track the most recent option index (0=A, 1=B, 2=C, 3=D) in the current question block
-  let lastOptIdx = -1;
+  const out = [...lines];
 
-  const isQuestionLineStart = (s: string): boolean =>
-    /^(?:(?:Q(?:uestion)?\.?\s*|প্রশ্ন\s*)?[0-9০-৯]{1,3}\s*[.):।\-]\s+|Q\.\s+|প্রশ্ন\s*[:\-]\s+)/i.test(s.trim());
+  // Pass 1: Normalize line-start glued markers ONLY when part of a valid explicit option sequence
+  for (let i = 0; i < out.length; i++) {
+    out[i] = out[i].replace(/^(\s*\([A-Eক-ঙ]\))(?=[A-Za-z0-9\u0980-\u09FF"'])/, '$1 ');
+  }
 
-  const hasLatinOptionContextAhead = (lineIdx: number): boolean => {
-    const window = lines.slice(Math.max(0, lineIdx - 4), Math.min(lines.length, lineIdx + 4)).join(' ');
-    return /(?:\([ABD]\)|[ABD][.)]\s|[ⒶⒷⒸⒹ©®@])/.test(window);
-  };
+  // Pass 2: Inline option grids (2 or more option markers on the same line)
+  const handledInline = new Set<number>();
+  for (let i = 0; i < out.length; i++) {
+    const line = out[i];
+    if (!line.trim() || NUMERIC_QUESTION_RE.test(line)) continue;
 
-  for (let i = 0; i < lines.length; i++) {
-    let line = lines[i];
+    // Require at least one circled glyph to consider rewriting
+    const hasCircled = new RegExp(`[${CIRCLED_MCQ_CLASS}]`).test(line);
+    if (!hasCircled) continue;
 
-    // Replace unambiguous Unicode circled letters everywhere at option boundaries
-    line = line.replace(/(^|\s{1,})([Ⓐⓐ🅐🅰Ⓑⓑ🅑🅱Ⓒⓒ🅒Ⓓⓓ🅓Ⓔⓔ])(?:\s*)/g, (_m, lead: string, ch: string) => {
-      const mapped = DIRECT_CIRCLED_MCQ[ch];
-      if (!mapped) return _m;
-      const idx = mapped.charCodeAt(1) - 65;
-      lastOptIdx = idx;
-      return `${lead}${mapped} `;
-    });
+    INLINE_ANY_OPT_RE.lastIndex = 0;
+    const hits: Array<{
+      start: number;
+      end: number;
+      lead: string;
+      explicitLetter?: string;
+      isCircled: boolean;
+    }> = [];
 
-    const trimmed = line.trim();
-    if (!trimmed) {
-      result.push('');
-      continue;
-    }
+    let m: RegExpExecArray | null;
+    while ((m = INLINE_ANY_OPT_RE.exec(line)) !== null) {
+      const lead = m[1] || '';
+      const parenToken = m[2];
+      const bareCircled = m[3];
+      const bareExplicit = m[4];
+      const isCircled = Boolean(bareCircled || (parenToken && new RegExp(`[${CIRCLED_MCQ_CLASS}]`).test(parenToken)));
+      const explicitLetter = !isCircled ? (parenToken || bareExplicit) : undefined;
 
-    if (isQuestionLineStart(trimmed)) {
-      lastOptIdx = -1;
-    }
+      // Require >=2 spaces before non-start inline markers so mid-word `@` (e.g., emails) is never split
+      if (m.index > 0 && lead.length < 2 && isCircled && !/^[Ⓐⓐ🅐🅰Ⓑⓑ🅑🅱Ⓒⓒ🅒Ⓓⓓ🅓Ⓔⓔ]/.test(bareCircled || parenToken || '')) {
+        continue;
+      }
 
-    // Insert missing space after MCQ marker when OCR glues `(A)AI` or `(B)foo` together at line start
-    line = line.replace(/^(\s*\([A-Eক-ঙ]\))(?=[A-Za-z0-9\u0980-\u09FF"'])/, '$1 ');
-
-    // Track explicit (A)/(B)/(C)/(D) or A./B./C./D. already present
-    const explicitHit = trimmed.match(/^(?:\(([A-D])\)|([A-D])[.)])\s+/);
-    if (explicitHit) {
-      const letter = (explicitHit[1] || explicitHit[2]).toUpperCase();
-      lastOptIdx = letter.charCodeAt(0) - 65;
-    }
-
-    // Check inline corrupted markers (e.g. "@ HTML   ® Python   © CSS   Ⓓ SQL" or "(A) 1   ® 2   © 3   (D) 4")
-    const inlineCorruptRe = /(^|\s{2,})(?:\(([®©@])\)|([®©@])[.)]?|([৫])(?:\)|\.))\s+(?=\S)/g;
-    if (inlineCorruptRe.test(line)) {
-      inlineCorruptRe.lastIndex = 0;
-      const latinContext = hasLatinOptionContextAhead(i) || /(?:\([A-D]\)|[A-D][.)]\s|[®©@])/.test(line);
-      line = line.replace(inlineCorruptRe, (full, lead: string, parenSym?: string, bareSym?: string, bnFive?: string) => {
-        const sym = parenSym || bareSym || bnFive || '';
-        // Guard: don't rewrite Bengali `৫.` at line start unless we are clearly in a Latin MCQ option block
-        if (sym === '৫' && lead === '' && !latinContext && lastOptIdx < 0) {
-          return full;
-        }
-        let target: string | null = null;
-        if (sym === '@') {
-          target = lastOptIdx === 2 ? '(D)' : '(A)';
-        } else if (sym === '®') {
-          target = lastOptIdx === 0 ? '(B)' : lastOptIdx === 2 ? '(D)' : lastOptIdx === -1 ? '(B)' : '(B)';
-        } else if (sym === '©' || sym === '৫') {
-          target = '(C)';
-        }
-        if (!target) return full;
-        lastOptIdx = target.charCodeAt(1) - 65;
-        return `${lead}${target} `;
+      hits.push({
+        start: m.index,
+        end: INLINE_ANY_OPT_RE.lastIndex,
+        lead,
+        explicitLetter,
+        isCircled,
       });
     }
 
-    // Also catch line-start corrupted `(©)`, `©`, `®`, `@` separated by a single space before option text
-    const startMatch = line.match(/^(\s*)(?:\(([®©@])\)|([®©@])[.)]?)\s+(.+)$/);
-    if (startMatch) {
-      const lead = startMatch[1];
-      const sym = startMatch[2] || startMatch[3];
-      const rest = startMatch[4];
-      let target = '(A)';
-      if (sym === '@') target = lastOptIdx === 2 ? '(D)' : '(A)';
-      else if (sym === '®') target = lastOptIdx === 2 ? '(D)' : '(B)';
-      else if (sym === '©') target = '(C)';
-      lastOptIdx = target.charCodeAt(1) - 65;
-      line = `${lead}${target} ${rest}`;
-    } else if (hasLatinOptionContextAhead(i) && lastOptIdx === 1) {
-      // Catch line-start `৫) text` or `(৫) text` right after (B)
-      const bnFiveStart = line.match(/^(\s*)(?:\(৫\)|৫[.)])\s+(.+)$/);
-      if (bnFiveStart) {
-        lastOptIdx = 2;
-        line = `${bnFiveStart[1]}(C) ${bnFiveStart[2]}`;
+    // Strictly require 2+ option markers on the same line
+    if (hits.length < 2) continue;
+
+    let rebuilt = '';
+    let cursor = 0;
+    hits.forEach((hit, idx) => {
+      rebuilt += line.slice(cursor, hit.start);
+      const label = hit.explicitLetter
+        ? `(${hit.explicitLetter})`
+        : (POSITIONAL_LABELS[idx] ?? `(${String.fromCharCode(65 + idx)})`);
+      rebuilt += `${hit.lead}${label} `;
+      cursor = hit.end;
+    });
+    rebuilt += line.slice(cursor);
+    out[i] = rebuilt;
+    handledInline.add(i);
+  }
+
+  // Pass 3: Vertical option grids (2 or more consecutive short option lines)
+  let i = 0;
+  while (i < out.length) {
+    if (handledInline.has(i) || !isShortOptionLineCandidate(out[i])) {
+      i++;
+      continue;
+    }
+
+    // Gather strictly consecutive short option lines (do not merge separate blocks across blank lines)
+    const groupIndices: number[] = [];
+    let j = i;
+    while (j < out.length) {
+      if (!out[j].trim()) {
+        break;
+      }
+      if (!handledInline.has(j) && isShortOptionLineCandidate(out[j])) {
+        groupIndices.push(j);
+        j++;
+      } else {
+        break;
       }
     }
 
-    // Update lastOptIdx for inline explicit markers appearing later on the same line
-    const inlineExplicit = Array.from(line.matchAll(/(?:^|\s{2,})(?:\(([A-D])\)|([A-D])[.)])\s+/g));
-    if (inlineExplicit.length > 0) {
-      const last = inlineExplicit[inlineExplicit.length - 1];
-      const letter = (last[1] || last[2]).toUpperCase();
-      lastOptIdx = letter.charCodeAt(0) - 65;
+    // Strictly require 2+ consecutive short option lines before normalizing any circled glyph
+    if (groupIndices.length >= 2) {
+      const hasAnyCircled = groupIndices.some((idx) => LINE_START_CIRCLED_OPT_RE.test(out[idx]));
+      if (hasAnyCircled) {
+        groupIndices.forEach((lineIdx, pos) => {
+          const line = out[lineIdx];
+          const explicitMatch = line.match(LINE_START_EXPLICIT_OPT_RE);
+          if (explicitMatch) {
+            // Preserve explicit (A)/(B)/(C)/(D) label cleanly
+            return;
+          }
+          const circledMatch = line.match(LINE_START_CIRCLED_OPT_RE);
+          if (circledMatch) {
+            const lead = circledMatch[1];
+            const rest = circledMatch[4].trim();
+            const label = POSITIONAL_LABELS[pos] ?? `(${String.fromCharCode(65 + pos)})`;
+            out[lineIdx] = `${lead}${label} ${rest}`;
+          }
+        });
+      }
     }
 
-    result.push(line);
+    i = Math.max(j, i + 1);
   }
 
-  return result;
+  return out;
 }
 
 /**

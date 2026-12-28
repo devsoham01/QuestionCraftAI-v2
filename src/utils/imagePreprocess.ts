@@ -38,28 +38,26 @@ function rgbaToGray(rgba: Uint8ClampedArray, width: number, height: number): Uin
 }
 
 /**
- * Computes target dimensions with high-DPI bicubic upscaling:
- * - Any image narrower than 2000px is upscaled 2x–2.5x so small English technical
- *   words embedded in Bengali text stay crisp for Tesseract LSTM.
- * - Caps extreme dimensions to keep browser memory safe.
+ * Computes target dimensions with gentle high-quality bicubic upscaling:
+ * - Caps upscaling at 1.5x–1.8x for images narrower than 2000px so small English
+ *   technical words inside Bengali text sharpen cleanly without stroke distortion.
  */
 function computeTargetDimensions(
   w: number,
   h: number,
   highDpiUpscale: boolean
 ): { width: number; height: number; scale: number } {
-  const maxDim = 3600;
+  const maxDim = 3200;
   let scale = 1;
 
   if (highDpiUpscale && w < 2000) {
-    // 2.5x for narrow/phone photos (<1100px), smoothly 2.0x–2.4x for 1100–1999px
     if (w < 1100) {
-      scale = 2.5;
+      scale = 1.8;
     } else {
-      scale = Math.max(2.0, Math.min(2.4, 2800 / w));
+      scale = Math.max(1.5, Math.min(1.75, 2200 / w));
     }
   } else if (w < 1000) {
-    scale = Math.min(2.2, 1200 / w);
+    scale = Math.min(1.6, 1200 / w);
   }
 
   const largestScaled = Math.max(w * scale, h * scale);
@@ -67,7 +65,6 @@ function computeTargetDimensions(
     scale = maxDim / Math.max(w, h);
   }
 
-  // Ensure even with cap we never downscale small images below original unless gigantic
   return {
     width: Math.max(1, Math.round(w * scale)),
     height: Math.max(1, Math.round(h * scale)),
@@ -75,7 +72,7 @@ function computeTargetDimensions(
   };
 }
 
-/** High-quality progressive step-upscaling on canvas (bicubic-like smooth interpolation) */
+/** High-quality bicubic-like canvas interpolation with white quiet-zone padding */
 function drawUpscaled(
   img: HTMLImageElement,
   srcX: number,
@@ -96,35 +93,14 @@ function drawUpscaled(
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-
-  const ratio = Math.max(dstW / srcW, dstH / srcH);
-  // Multi-step upscale when >1.75x produces noticeably crisper glyph edges than a single jump
-  if (ratio > 1.75) {
-    const midW = Math.round(srcW * Math.sqrt(ratio));
-    const midH = Math.round(srcH * Math.sqrt(ratio));
-    const mid = document.createElement('canvas');
-    mid.width = midW;
-    mid.height = midH;
-    const mctx = mid.getContext('2d');
-    if (mctx) {
-      mctx.fillStyle = '#FFFFFF';
-      mctx.fillRect(0, 0, midW, midH);
-      mctx.imageSmoothingEnabled = true;
-      mctx.imageSmoothingQuality = 'high';
-      mctx.drawImage(img, srcX, srcY, srcW, srcH, 0, 0, midW, midH);
-      ctx.drawImage(mid, 0, 0, midW, midH, quietPad, quietPad, dstW, dstH);
-      return canvas;
-    }
-  }
-
   ctx.drawImage(img, srcX, srcY, srcW, srcH, quietPad, quietPad, dstW, dstH);
   return canvas;
 }
 
 /**
- * Automatically detects dark scanner borders, page-edge shadows, book-binding folds,
- * and stray margin artifacts along the outer 3–5% edges of the image.
- * Never trims past 5% per side so real printed content stays safe.
+ * Automatically detects ONLY pure solid black/dark scanner margins (>85% dark pixels
+ * across the entire row or column) along the outer edges (up to 5% cap).
+ * Never trims faint shadows, top-edge question badges, or bold code lines.
  */
 function detectBorderTrim(
   gray: Uint8Array,
@@ -134,108 +110,57 @@ function detectBorderTrim(
   const maxTrimX = Math.max(4, Math.round(width * 0.05));
   const maxTrimY = Math.max(4, Math.round(height * 0.05));
 
-  // Estimate interior paper brightness from central 60% of image (75th percentile = paper)
-  const hist = new Uint32Array(256);
-  const xStart = Math.round(width * 0.2);
-  const xEnd = Math.round(width * 0.8);
-  const yStart = Math.round(height * 0.2);
-  const yEnd = Math.round(height * 0.8);
-  let sampleCount = 0;
+  // Pure dark scanner margin threshold (solid black/charcoal background, not printed ink on paper)
+  const solidDarkPixelThresh = 95;
+  const requiredDarkFraction = 0.85;
 
-  for (let y = yStart; y < yEnd; y += 2) {
+  const isSolidDarkRow = (y: number): boolean => {
     const rowOff = y * width;
-    for (let x = xStart; x < xEnd; x += 2) {
-      hist[gray[rowOff + x]]++;
-      sampleCount++;
-    }
-  }
-
-  let acc = 0;
-  let paperLum = 235;
-  const target = sampleCount * 0.78;
-  for (let v = 0; v < 256; v++) {
-    acc += hist[v];
-    if (acc >= target) {
-      paperLum = v;
-      break;
-    }
-  }
-
-  // If image itself is unusually dark (e.g. inverted), skip auto-trimming
-  if (paperLum < 120) {
-    return { trimmed: false, top: 0, right: 0, bottom: 0, left: 0 };
-  }
-
-  const shadowMeanThresh = paperLum * 0.8;
-  const darkPixelThresh = Math.min(130, paperLum * 0.58);
-
-  const isBorderRow = (y: number): boolean => {
-    const rowOff = y * width;
-    let sum = 0;
     let dark = 0;
     const step = width > 1200 ? 2 : 1;
     let count = 0;
-    for (let x = Math.round(width * 0.03); x < Math.round(width * 0.97); x += step) {
-      const v = gray[rowOff + x];
-      sum += v;
-      if (v < darkPixelThresh) dark++;
+    for (let x = 0; x < width; x += step) {
+      if (gray[rowOff + x] < solidDarkPixelThresh) dark++;
       count++;
     }
-    if (count === 0) return false;
-    const mean = sum / count;
-    const darkRatio = dark / count;
-    // Shadow band, dark border line, or binding fold
-    return mean < shadowMeanThresh || darkRatio > 0.34;
+    return count > 0 && dark / count > requiredDarkFraction;
   };
 
-  const isBorderCol = (x: number): boolean => {
-    let sum = 0;
+  const isSolidDarkCol = (x: number): boolean => {
     let dark = 0;
     const step = height > 1200 ? 2 : 1;
     let count = 0;
-    for (let y = Math.round(height * 0.03); y < Math.round(height * 0.97); y += step) {
-      const v = gray[y * width + x];
-      sum += v;
-      if (v < darkPixelThresh) dark++;
+    for (let y = 0; y < height; y += step) {
+      if (gray[y * width + x] < solidDarkPixelThresh) dark++;
       count++;
     }
-    if (count === 0) return false;
-    const mean = sum / count;
-    const darkRatio = dark / count;
-    return mean < shadowMeanThresh || darkRatio > 0.34;
+    return count > 0 && dark / count > requiredDarkFraction;
   };
 
   const scanEdge = (limit: number, check: (i: number) => boolean): number => {
-    let lastNoise = -1;
-    // Scan from outermost edge inward up to 5%
+    let trim = 0;
+    // Stop strictly at the first row/column that is NOT a pure solid dark margin
     for (let i = 0; i < limit; i++) {
       if (check(i)) {
-        lastNoise = i;
-      } else if (lastNoise >= 0 && i - lastNoise >= 4) {
-        // Reached stable clean paper margin
-        break;
-      } else if (i > Math.round(limit * 0.45) && lastNoise === -1) {
-        // Outer edge is already clean paper — stop early
+        trim = i + 1;
+      } else {
         break;
       }
     }
-    if (lastNoise < 0) return 0;
-    // Add 3px safety inward only when staying within 5% cap
-    return Math.min(limit, lastNoise + 3);
+    return trim;
   };
 
-  let top = scanEdge(maxTrimY, (i) => isBorderRow(i));
-  let bottom = scanEdge(maxTrimY, (i) => isBorderRow(height - 1 - i));
-  let left = scanEdge(maxTrimX, (i) => isBorderCol(i));
-  let right = scanEdge(maxTrimX, (i) => isBorderCol(width - 1 - i));
+  let top = scanEdge(maxTrimY, (i) => isSolidDarkRow(i));
+  let bottom = scanEdge(maxTrimY, (i) => isSolidDarkRow(height - 1 - i));
+  let left = scanEdge(maxTrimX, (i) => isSolidDarkCol(i));
+  let right = scanEdge(maxTrimX, (i) => isSolidDarkCol(width - 1 - i));
 
-  // Ignore tiny 1–2px noise to avoid unnecessary crop churn
+  // Ignore tiny 1–2px edges to avoid unnecessary crop churn
   if (top < 3) top = 0;
   if (bottom < 3) bottom = 0;
   if (left < 3) left = 0;
   if (right < 3) right = 0;
 
-  // Fallback gentle outer trim if the outer 2% shows dark corner artifacts/specks
   const trimmed = top > 0 || right > 0 || bottom > 0 || left > 0;
   return { trimmed, top, right, bottom, left };
 }
@@ -327,23 +252,19 @@ function normalizeBackground(
       const botBg = smoothed[y1 * cols + x0] * (1 - tx) + smoothed[y1 * cols + x1] * tx;
       const bg = topBg * (1 - ty) + botBg * ty;
 
-      // Normalized reflectance in [0, 1]
-      let r = gray[rowOff + x] / bg;
+      // Normalized reflectance scaled to [0, 255] luminance
+      let lum = (gray[rowOff + x] / bg) * 255;
       if (suppressPencilMarks) {
-        // Faint gray pencil ticks / underlines / hand-drawn circles usually sit around r = 0.72–0.94.
-        // Smoothly whiten anything >= 0.77 while keeping dark printed ink (< 0.55) crisp.
-        if (r >= 0.77) {
-          r = 1.0;
-        } else if (r > 0.56) {
-          const k = (r - 0.56) / (0.77 - 0.56);
-          // Ease upward to suppress gray smudges without eating anti-aliased glyph edges
-          r = r + k * k * (1 - r);
-        } else {
-          // Slightly deepen genuine printed ink
-          r = Math.max(0, r * 0.92);
+        // Light/medium gray graphite ticks & hand-drawn circles (normalized luminance > 145)
+        // lift cleanly to pure white (255), leaving only dark printed ink (< 120) crisp.
+        if (lum > 145) {
+          lum = 255;
+        } else if (lum >= 120) {
+          const k = (lum - 120) / (145 - 120);
+          lum = lum + k * k * (255 - lum);
         }
       }
-      out[rowOff + x] = clamp(Math.round(r * 255));
+      out[rowOff + x] = clamp(Math.round(lum));
     }
   }
 
@@ -351,8 +272,9 @@ function normalizeBackground(
 }
 
 /**
- * Fast 3x3 selective median filter (edge-preserving denoising):
- * Suppresses isolated scanner speckles and faint pencil grain without blurring crisp glyph edges.
+ * Fast 3x3 outlier-only median filter:
+ * Replaces isolated scanner dust/speck outliers (>48 delta from local median)
+ * without eroding thin English character stems (`i`, `l`, `t`, `e`).
  */
 function medianDenoise3x3(gray: Uint8Array, width: number, height: number): Uint8Array {
   const out = new Uint8Array(gray.length);
@@ -377,7 +299,6 @@ function medianDenoise3x3(gray: Uint8Array, width: number, height: number): Uint
       win[7] = gray[idx + width];
       win[8] = gray[idx + width + 1];
 
-      // Small insertion sort (fastest for 9 elements)
       for (let i = 1; i < 9; i++) {
         const key = win[i];
         let j = i - 1;
@@ -389,9 +310,9 @@ function medianDenoise3x3(gray: Uint8Array, width: number, height: number): Uint
       }
 
       const med = win[4];
-      // Blend gently so fine 1px strokes in Bengali matras and English serifs aren't erased
       const diff = Math.abs(center - med);
-      out[idx] = diff > 38 ? med : Math.round(center * 0.55 + med * 0.45);
+      // Only suppress genuine isolated impulse noise; preserve clean printed glyph strokes untouched
+      out[idx] = diff > 48 ? med : center;
     }
   }
   return out;
@@ -540,8 +461,9 @@ function adaptiveBinarize(
         integral[iY0 + x0];
       const mean = sum / count;
       const val = gray[rowOff + x];
-      // Hard floor prevents gray paper/faint pencil from binarizing to black
-      out[rowOff + x] = val < mean * (1 - t) && val < 205 ? 0 : 255;
+      // Hard luminance cutoff lifts faint/medium gray graphite (>145) cleanly to pure white (255),
+      // keeping only genuine dark printed ink (<120–145)
+      out[rowOff + x] = val < mean * (1 - t) && val <= 145 ? 0 : 255;
     }
   }
   return out;
@@ -890,7 +812,7 @@ export async function generateOCRVariants(
     cropH,
     settings.highDpiUpscale
   );
-  const quietPad = 16;
+  const quietPad = 24;
   const baseCanvas = drawUpscaled(img, cropX, cropY, cropW, cropH, scaledW, scaledH, quietPad);
   const width = baseCanvas.width;
   const height = baseCanvas.height;
@@ -900,24 +822,26 @@ export async function generateOCRVariants(
   const rgba = ctx.getImageData(0, 0, width, height).data;
   const rawGray = rgbaToGray(rgba, width, height);
 
-  // Step 3: Enhanced pipeline — background normalization + pencil-mark suppression + gentle denoise + contrast + sharpen
+  // Step 3: Enhanced pipeline — background normalization + pencil-mark suppression + outlier denoise + gentle contrast + mild sharpen
   let enhanced = normalizeBackground(rawGray, width, height, settings.suppressPencilMarks);
   if (settings.denoise) {
     enhanced = medianDenoise3x3(enhanced, width, height);
   }
   enhanced = enhanceGrayscale(enhanced, settings.contrast, settings.brightness);
   if (settings.sharpen) {
-    enhanced = sharpenGrayscale(enhanced, width, height, 0.58);
+    // Mild unsharp mask (50% reduced from 0.58) keeps thin English strokes clean without ringing halos
+    enhanced = sharpenGrayscale(enhanced, width, height, 0.29);
   }
   const enhancedUrl = grayToDataUrl(enhanced, width, height);
 
-  // Step 4: Threshold pipeline — adaptive Sauvola/Bradley-Roth or global Otsu + isolated speck cleanup
+  // Step 4: Threshold pipeline — adaptive Bradley-Roth or global Otsu + isolated speck cleanup
   let binary: Uint8Array;
   if (settings.adaptiveThreshold) {
     binary = adaptiveBinarize(enhanced, width, height, settings.thresholdWindow, settings.thresholdBias);
   } else {
     const otsu = computeOtsuThreshold(enhanced);
-    const adjusted = clamp(otsu + (settings.thresholdBias - 16) * 2);
+    const baseThresh = clamp(otsu + (settings.thresholdBias - 16) * 2);
+    const adjusted = settings.suppressPencilMarks ? Math.min(145, baseThresh) : baseThresh;
     binary = new Uint8Array(enhanced.length);
     for (let i = 0; i < enhanced.length; i++) {
       binary[i] = enhanced[i] < adjusted ? 0 : 255;
