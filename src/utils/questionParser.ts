@@ -9,20 +9,28 @@ import {
   bengaliToLatinDigits,
   createId,
   detectLanguage,
+  isCodeLine,
+  sanitizeOCRText,
 } from './textHelpers';
 
 /**
  * Bilingual (English + Bengali) automatic question detector & classifier.
  * Handles:
- *  - Numbered starts: 1., 2), Q1., Q.2, ১., ২), প্রশ্ন ১:
- *  - Marks extraction: [2], (5 marks), Marks: 2, 2×5=10, [২], (৫ নম্বর)
- *  - Inline and multi-line MCQ options: A./(a)/a)/ক./(ক)/খ./গ./ঘ.
+ *  - Numbered starts: 1., 2), 8., Q1., Q.2, ১., ২), প্রশ্ন ১:
+ *  - Badge-cleaned starts: Q. <text>, [5] <text>, [0] <text>, প্রশ্ন: <text>
+ *  - Multi-line code blocks (Python def/for/if/else, C/JS/SQL) preserving indentation
+ *  - Marks extraction: [2], (5 marks), Marks: 2, 2×5=10, [২], (৫ নম্বর) (skipped on code lines!)
+ *  - Inline and multi-line MCQ options: (A)-(D), A.-D., (a)-(d), ক.-ঘ., (ক)-(ঘ)
  *  - Sub-questions: (a), (b), (i), (ii), (ক), (খ)
  *  - Fill in the blanks, True/False, Match the following, Short, Long, Numbered, Multi-part
  */
 
 const QUESTION_START_RE =
   /^\s*(?:(?:Q(?:uestion)?\.?\s*|প্রশ্ন\s*)?([0-9০-৯]{1,3})\s*[.):।\-]\s+|(?:Q(?:uestion)?\s*([0-9০-৯]{1,3}))\s+)(.+)$/i;
+
+// Badge-cleaned or bracketed question starters (e.g. `Q. Which...`, `[5] What...`, `[0] What...`)
+const BADGE_START_RE =
+  /^\s*(?:(Q)\.\s+|প্রশ্ন\s*[:\-]\s+|\[\s*([0-9০-৯]{1,2})\s*\]\s*)(.+)$/i;
 
 const SECTION_HEADER_RE =
   /^\s*(?:Section\s+[A-Z0-9]+|Part\s+[A-Z0-9IVX]+|Group\s+[A-Z0-9]+|বিভাগ\s*[ক-ঙA-Z০-৯]+|[ক-ঙ]\s*বিভাগ|General\s+Instructions?|Instructions?:|নির্দেশাবলী|সাধারণ\s*নির্দেশ)/i;
@@ -38,7 +46,7 @@ const OPTION_LINE_RE =
 const SUB_Q_LINE_RE =
   /^\s*(?:\(([ivxIVX]{1,4}|[a-h]|[ক-ছ])\)|([ivxIVX]{1,4}|[ক-ছ])[.)])\s+(.+)$/;
 
-// Inline MCQ marker regex for splitting lines like: "A. HTML   B. Python   C. CSS   D. SQL"
+// Inline MCQ marker regex for splitting lines like: "(A) HTML   (B) Python   (C) CSS   (D) SQL"
 const INLINE_LATIN_MARKER_RE = /(?:^|\s{1,})(?:\(([A-Ea-e])\)|([A-Ea-e])[.):])\s+/g;
 const INLINE_BN_MARKER_RE = /(?:^|\s{1,})(?:\(([ক-ঙ])\)|([ক-ঙ])[.)।:])\s+/g;
 
@@ -80,7 +88,7 @@ function extractMarks(text: string): { clean: string; marks?: number } {
   return { clean: text.trim() };
 }
 
-/** Splits an inline line containing >=2 MCQ option markers (e.g. "A. HTML  B. Python  C. CSS  D. SQL") */
+/** Splits an inline line containing >=2 MCQ option markers (e.g. "(A) HTML  (B) Python  (C) CSS  (D) SQL") */
 function splitInlineOptions(line: string): { prefix: string; options: MCQOption[] } | null {
   const tryRegex = (re: RegExp, validSeq: string[]): { prefix: string; options: MCQOption[] } | null => {
     re.lastIndex = 0;
@@ -99,7 +107,6 @@ function splitInlineOptions(line: string): { prefix: string; options: MCQOption[
     }
 
     if (hits.length < 2) return null;
-    // Verify markers look like an ordered option set (starts at A/ক or strictly increasing indices)
     const firstIdx = validSeq.indexOf(hits[0].label);
     const secondIdx = validSeq.indexOf(hits[1].label);
     if (firstIdx === -1 || secondIdx <= firstIdx) return null;
@@ -152,15 +159,15 @@ function detectSectionTypeHint(headerLine: string): QuestionType | null {
 
 interface RawBlock {
   originalNumber?: string;
-  lines: string[];
+  lines: string[]; // preserves leading indentation for code blocks!
   sectionHint: QuestionType | null;
   sectionName?: string;
 }
 
 function parseMatchPairs(lines: string[]): MatchPair[] {
   const pairs: MatchPair[] = [];
-  for (const line of lines) {
-    // Handle formats like "1. CPU — Brain of computer" or "Hydrogen | H" or "(a) Light   (i) Lumen"
+  for (const raw of lines) {
+    const line = raw.trim();
     const sepMatch = line.match(/^(.+?)\s+(?:\|{1}|[-—–]{1,2}|=>|→|\t+|\s{3,})\s+(.+)$/);
     if (sepMatch) {
       const left = sepMatch[1].replace(/^(?:\(?[a-zA-Z0-9ক-ঙ]+\)?[.)]\s*)/, '').trim();
@@ -214,6 +221,20 @@ function defaultMarksForType(type: QuestionType): number {
   }
 }
 
+/** Matches either a numbered question start or a badge-cleaned question start (`Q.`, `[5]`, `[0]`) */
+function matchQuestionStart(line: string): { num?: string; rest: string } | null {
+  const m1 = line.match(QUESTION_START_RE);
+  if (m1) {
+    return { num: m1[1] || m1[2], rest: m1[3] };
+  }
+  const m2 = line.match(BADGE_START_RE);
+  if (m2) {
+    const rawNum = m2[2] && m2[2] !== '0' ? m2[2] : undefined;
+    return { num: rawNum, rest: m2[3] };
+  }
+  return null;
+}
+
 export interface ParseResult {
   questions: Question[];
   unassignedLines: string[];
@@ -221,7 +242,9 @@ export interface ParseResult {
 }
 
 export function parseQuestionsFromText(rawText: string, sourceDocId?: string, sourceDocName?: string): ParseResult {
-  const lines = rawText
+  // Always normalize badges, circled MCQ markers, and spacing before parsing
+  const sanitized = sanitizeOCRText(rawText);
+  const lines = sanitized
     .replace(/\r\n/g, '\n')
     .split('\n')
     .map((l) => l.trimEnd());
@@ -235,63 +258,66 @@ export function parseQuestionsFromText(rawText: string, sourceDocId?: string, so
   let currentSectionName: string | undefined;
 
   for (const rawLine of lines) {
-    const line = rawLine.trim();
-    if (!line) {
-      // Blank line ends block ONLY if current block looks complete and next isn't an option; keep simple separator
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
       continue;
     }
 
     // Check section header
-    if (SECTION_HEADER_RE.test(line)) {
+    if (SECTION_HEADER_RE.test(trimmed)) {
       if (currentBlock) {
         blocks.push(currentBlock);
         currentBlock = null;
       }
-      const hint = detectSectionTypeHint(line);
+      const hint = detectSectionTypeHint(trimmed);
       if (hint) currentSectionHint = hint;
-      if (!/instruction|নির্দেশ/i.test(line)) {
-        currentSectionName = line.slice(0, 60);
-        sectionsFound.push(line);
+      if (!/instruction|নির্দেশ/i.test(trimmed)) {
+        currentSectionName = trimmed.slice(0, 60);
+        sectionsFound.push(trimmed);
       }
       continue;
     }
 
     // Skip top-level metadata headers if before first question
-    if (!currentBlock && METADATA_SKIP_RE.test(line)) {
-      unassignedLines.push(line);
+    if (!currentBlock && METADATA_SKIP_RE.test(trimmed)) {
+      unassignedLines.push(trimmed);
       continue;
     }
 
-    // Detect start of a new numbered question
-    const qMatch = line.match(QUESTION_START_RE);
-    if (qMatch) {
-      // Guard: avoid mistaking an option line like "1. Option" inside a Match list as a separate question if we are actively in a Match block
-      const num = qMatch[1] || qMatch[2];
-      const rest = qMatch[3];
-      if (currentBlock) {
-        blocks.push(currentBlock);
+    // Detect start of a new numbered or badge-cleaned question
+    const qStart = matchQuestionStart(trimmed);
+    if (qStart) {
+      // Guard: inside an active code snippet, don't split on accidental line like `1. x` if indented heavily
+      const leadingSpaces = (rawLine.match(/^([ \t]+)/)?.[1] || '').replace(/\t/g, '    ').length;
+      const prevLine = currentBlock?.lines[currentBlock.lines.length - 1] ?? '';
+      const insideIndentedCode = leadingSpaces >= 2 && isCodeLine(prevLine);
+
+      if (!insideIndentedCode) {
+        if (currentBlock) {
+          blocks.push(currentBlock);
+        }
+        currentBlock = {
+          originalNumber: qStart.num,
+          lines: [qStart.rest],
+          sectionHint: currentSectionHint,
+          sectionName: currentSectionName,
+        };
+        continue;
       }
-      currentBlock = {
-        originalNumber: num,
-        lines: [rest],
-        sectionHint: currentSectionHint,
-        sectionName: currentSectionName,
-      };
-      continue;
     }
 
     if (currentBlock) {
-      currentBlock.lines.push(line);
+      // Preserve rawLine (with indentation!) so multi-line code blocks stay properly indented
+      currentBlock.lines.push(rawLine);
     } else {
-      // If text has unnumbered question-like lines (e.g., ends with '?' or has inline options), still capture them
-      if (line.includes('?') || FILL_BLANK_RE.test(line) || splitInlineOptions(line)) {
+      if (trimmed.includes('?') || FILL_BLANK_RE.test(trimmed) || splitInlineOptions(trimmed) || isCodeLine(trimmed)) {
         currentBlock = {
-          lines: [line],
+          lines: [rawLine],
           sectionHint: currentSectionHint,
           sectionName: currentSectionName,
         };
       } else {
-        unassignedLines.push(line);
+        unassignedLines.push(trimmed);
       }
     }
   }
@@ -302,30 +328,65 @@ export function parseQuestionsFromText(rawText: string, sourceDocId?: string, so
   const questions: Question[] = [];
 
   for (const block of blocks) {
-    const stemParts: string[] = [];
+    // Store stem chunks as { text, isCode } so prose flows smoothly while code preserves newlines & indentation
+    const stemChunks: Array<{ text: string; isCode: boolean }> = [];
     const options: MCQOption[] = [];
     const subQuestions: SubQuestion[] = [];
     const bodyForMatch: string[] = [];
     let marksFound: number | undefined;
     let inOptions = false;
+    let inCode = false;
     let isMatchBlock = block.sectionHint === 'match' || MATCH_RE.test(block.lines[0] || '');
 
     for (let li = 0; li < block.lines.length; li++) {
-      const line = block.lines[li].trim();
-      if (!line) continue;
+      const rawLine = block.lines[li];
+      const trimmed = rawLine.trim();
+      if (!trimmed) continue;
 
-      // First try extracting marks from end of line
-      const { clean: lineWithoutMarks, marks: m } = extractMarks(line);
+      const leadSpaces = (rawLine.match(/^([ \t]+)/)?.[1] || '').replace(/\t/g, '    ').length;
+      const lineIsOptionCandidate =
+        Boolean(splitInlineOptions(trimmed)) || OPTION_LINE_RE.test(trimmed);
+
+      // Recognize code lines before option/marks stripping so `arr[0]` or `a = 1` are never corrupted!
+      const detectedCode =
+        li > 0 &&
+        !inOptions &&
+        !isMatchBlock &&
+        !lineIsOptionCandidate &&
+        (isCodeLine(rawLine) || (inCode && leadSpaces >= 2));
+
+      // Also handle a single line starting with a code snippet on line 0 (`def foo():`)
+      if (detectedCode || (li === 0 && isCodeLine(rawLine))) {
+        inCode = true;
+        // Preserve normalized indentation for code lines
+        const cleanCodeLine = rawLine.replace(/\t/g, '    ').replace(/[ \t]+$/g, '');
+        stemChunks.push({ text: cleanCodeLine, isCode: true });
+        continue;
+      }
+
+      // If exiting a code block, ensure we aren't mistaking an unindented short code statement right before options
+      if (inCode && !lineIsOptionCandidate && !trimmed.includes('?') && !/[\u0980-\u09FF]/.test(trimmed)) {
+        const looksLikeMoreCode = /[=:;(){}\[\]<>]|print|return|break|continue/.test(trimmed);
+        if (looksLikeMoreCode) {
+          stemChunks.push({ text: rawLine.replace(/\t/g, '    ').replace(/[ \t]+$/g, ''), isCode: true });
+          continue;
+        }
+      }
+
+      inCode = false;
+
+      // Safe marks extraction (only on prose lines, never on code lines)
+      const { clean: lineWithoutMarks, marks: m } = extractMarks(trimmed);
       if (m !== undefined && marksFound === undefined && li === 0) {
         marksFound = m;
       }
 
-      // Check inline MCQ options on this line (e.g., "A. HTML  B. Python  C. CSS  D. SQL")
+      // Check inline MCQ options on this line (e.g., "(A) HTML   (B) Python   (C) CSS   (D) SQL")
       const inline = splitInlineOptions(lineWithoutMarks);
       if (inline) {
         if (inline.prefix) {
-          if (stemParts.length === 0 || !inOptions) {
-            stemParts.push(inline.prefix);
+          if (stemChunks.length === 0 || !inOptions) {
+            stemChunks.push({ text: inline.prefix, isCode: false });
           }
         }
         options.push(...inline.options);
@@ -339,8 +400,6 @@ export function parseQuestionsFromText(rawText: string, sourceDocId?: string, so
         if (optMatch) {
           const rawLabel = (optMatch[1] || optMatch[2] || '').trim();
           const optText = optMatch[3].trim();
-          // Decide whether this is an MCQ option vs a sub-question:
-          // Sub-questions usually have marks [2], end with '?', or are longer imperatives when no MCQ hint is active
           const hasSubMarks = m !== undefined;
           const looksLikeLowerSubQ =
             optMatch[1] !== undefined &&
@@ -393,20 +452,35 @@ export function parseQuestionsFromText(rawText: string, sourceDocId?: string, so
       }
 
       if (inOptions && options.length > 0 && !lineWithoutMarks.includes('?')) {
-        // Append wrapped continuation line to the last option
         options[options.length - 1].text = `${options[options.length - 1].text} ${lineWithoutMarks}`.trim();
       } else {
-        stemParts.push(lineWithoutMarks);
+        stemChunks.push({ text: lineWithoutMarks, isCode: false });
         if (MATCH_RE.test(lineWithoutMarks)) isMatchBlock = true;
       }
     }
 
-    const stem = stemParts.join(' ').replace(/\s{2,}/g, ' ').trim();
+    // Assemble stem preserving line breaks & indentation around code blocks!
+    const stemLines: string[] = [];
+    for (let ci = 0; ci < stemChunks.length; ci++) {
+      const chunk = stemChunks[ci];
+      const prev = ci > 0 ? stemChunks[ci - 1] : null;
+      if (chunk.isCode) {
+        stemLines.push(chunk.text);
+      } else if (prev && !prev.isCode) {
+        // Join wrapped prose lines with a single space
+        const lastIdx = stemLines.length - 1;
+        stemLines[lastIdx] = `${stemLines[lastIdx]} ${chunk.text}`.replace(/\s{2,}/g, ' ').trim();
+      } else {
+        stemLines.push(chunk.text);
+      }
+    }
+
+    const stem = stemLines.join('\n').trim();
     if (!stem && options.length === 0) continue;
 
-    // Fallback check: sometimes stem itself still holds "Question? A. ... B. ... C. ... D. ..."
+    // Fallback check: sometimes a single-line stem itself still holds "Question? (A) ... (B) ... (C) ... (D) ..."
     let finalStem = stem;
-    if (options.length === 0) {
+    if (options.length === 0 && !stem.includes('\n')) {
       const splitStem = splitInlineOptions(stem);
       if (splitStem && splitStem.prefix) {
         finalStem = splitStem.prefix;

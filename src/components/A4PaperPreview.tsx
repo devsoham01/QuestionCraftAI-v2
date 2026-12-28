@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ExamMetadata, PaperQuestion, PaperSection, QuestionPaper } from '../types';
 import { formatNumberForScript, getMarksTotal } from '../utils/textHelpers';
+import { QuestionStem } from './QuestionStem';
 
 interface A4PaperPreviewProps {
   paper: QuestionPaper;
@@ -135,12 +136,15 @@ function BlockRenderer({
     <div className="paper-q-item">
       <div className="paper-q-number">{block.displayNum}.</div>
       <div className="paper-q-body">
-        <div className="paper-q-text">
-          {q.text}
-          {q.type === 'true_false' && (
-            <span className="paper-tf-hint">[True / False]</span>
-          )}
-        </div>
+        <QuestionStem
+          text={q.text}
+          variant="paper"
+          suffix={
+            q.type === 'true_false' ? (
+              <span className="paper-tf-hint">[True / False]</span>
+            ) : null
+          }
+        />
 
         {q.type === 'mcq' && q.options.length > 0 && (
           <div className={`paper-mcq-options ${chooseMcqGridClass(q, metadata.mcqLayout)}`}>

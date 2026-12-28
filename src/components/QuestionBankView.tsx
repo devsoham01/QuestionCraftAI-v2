@@ -18,6 +18,7 @@ import { QUESTION_TYPES, QUESTION_TYPE_LABELS } from '../types';
 import { exportBankAsJSON } from '../utils/storage';
 import { createId } from '../utils/textHelpers';
 import { QuestionEditorModal } from './QuestionEditorModal';
+import { QuestionStem } from './QuestionStem';
 
 interface QuestionBankViewProps {
   questions: Question[];
@@ -360,7 +361,7 @@ export function QuestionBankView({
                       ))}
                     </div>
 
-                    <div className="q-stem">{q.text}</div>
+                    <QuestionStem text={q.text} variant="card" />
 
                     {q.options.length > 0 && (
                       <div className="q-options-grid">

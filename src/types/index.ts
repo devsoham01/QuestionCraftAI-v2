@@ -14,7 +14,28 @@ export type OCRLanguage = 'eng' | 'ben' | 'ben+eng';
 
 export type OCRVariantKey = 'original' | 'enhanced' | 'threshold';
 
+export type OCRLayoutMode = 'auto' | 'single' | 'two-column';
+
 export type AppRoute = 'dashboard' | 'ocr' | 'bank' | 'builder';
+
+export interface ColumnDetection {
+  detected: boolean;
+  modeUsed: 'single' | 'two-column';
+  splitX: number; // pixel x on processed image
+  splitRatio: number; // 0..1
+  gutterWidthPx: number;
+  confidence: number; // 0..1
+  leftCrop?: { x: number; w: number };
+  rightCrop?: { x: number; w: number };
+}
+
+export interface BorderTrimInfo {
+  trimmed: boolean;
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
 
 export interface MCQOption {
   id: string;
@@ -71,6 +92,7 @@ export interface OCRVariantResult {
   statusMessage?: string;
   error?: string;
   durationMs?: number;
+  layoutUsed?: 'single' | 'two-column';
 }
 
 export interface PreprocessSettings {
@@ -78,9 +100,13 @@ export interface PreprocessSettings {
   brightness: number; // -50 to 50
   sharpen: boolean;
   adaptiveThreshold: boolean;
-  thresholdBias: number; // 0 to 40 (higher = darker threshold)
+  thresholdBias: number; // 0 to 40 (higher = darker threshold / suppresses fainter pencil)
   thresholdWindow: number; // odd window size like 15, 25, 35
   grayscaleBoost: number; // 0 to 2
+  autoTrimBorders: boolean;
+  suppressPencilMarks: boolean;
+  denoise: boolean;
+  highDpiUpscale: boolean;
 }
 
 export interface OCRDocument {

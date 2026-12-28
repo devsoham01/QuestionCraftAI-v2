@@ -18,8 +18,11 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  BorderTrimInfo,
+  ColumnDetection,
   OCRDocument,
   OCRLanguage,
+  OCRLayoutMode,
   OCRVariantKey,
   OCRVariantResult,
   PreprocessSettings,
@@ -29,6 +32,7 @@ import type {
 import { QUESTION_TYPES, QUESTION_TYPE_LABELS } from '../types';
 import {
   DEFAULT_PREPROCESS_SETTINGS,
+  detectColumnsFromBinary,
   generateOCRVariants,
 } from '../utils/imagePreprocess';
 import { runOCRVariant } from '../utils/ocrEngine';
@@ -36,13 +40,14 @@ import { parseQuestionsFromText } from '../utils/questionParser';
 import { SAMPLE_DOCUMENTS } from '../utils/sampleData';
 import type { SampleDocumentAsset } from '../utils/sampleData';
 import {
-  cleanOCRText,
   computeWordDiff,
   countLines,
   countWords,
   createId,
+  sanitizeOCRText,
 } from '../utils/textHelpers';
 import { QuestionEditorModal } from './QuestionEditorModal';
+import { QuestionStem } from './QuestionStem';
 
 interface OCRStudioViewProps {
   pendingSample: SampleDocumentAsset | null;
@@ -57,9 +62,9 @@ const MATH_SYMBOLS = ['±', '×', '÷', '=', '≠', '≤', '≥', '√', 'π', '
 const BN_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
 
 const VARIANT_META: Record<OCRVariantKey, { label: string; description: string }> = {
-  original: { label: 'Original OCR', description: 'Unmodified uploaded image' },
-  enhanced: { label: 'Enhanced OCR', description: 'Grayscale, contrast stretch & sharpen' },
-  threshold: { label: 'Threshold OCR', description: 'High-contrast binarized text' },
+  original: { label: 'Original OCR', description: 'Border-trimmed & high-DPI upscaled image' },
+  enhanced: { label: 'Enhanced OCR', description: 'Background-normalized, pencil-suppressed & sharpened' },
+  threshold: { label: 'Threshold OCR', description: 'Adaptive binarized & speck-denoised text' },
 };
 
 function makeEmptyVariant(key: OCRVariantKey): OCRVariantResult {
@@ -88,10 +93,12 @@ export function OCRStudioView({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const autoRunRef = useRef(false);
+  const binaryMaskRef = useRef<{ mask: Uint8Array; width: number; height: number } | null>(null);
 
   const [sourceDataUrl, setSourceDataUrl] = useState<string>('');
   const [fileName, setFileName] = useState<string>('');
   const [language, setLanguage] = useState<OCRLanguage>('ben+eng');
+  const [layoutMode, setLayoutMode] = useState<OCRLayoutMode>('auto');
   const [settings, setSettings] = useState<PreprocessSettings>(DEFAULT_PREPROCESS_SETTINGS);
   const [showPreprocess, setShowPreprocess] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -99,6 +106,10 @@ export function OCRStudioView({
   const [isRunningOCR, setIsRunningOCR] = useState(false);
   const [showDiff, setShowDiff] = useState(false);
   const [lightboxImg, setLightboxImg] = useState<{ src: string; title: string } | null>(null);
+
+  const [columnDetection, setColumnDetection] = useState<ColumnDetection | null>(null);
+  const [trimInfo, setTrimInfo] = useState<BorderTrimInfo | null>(null);
+  const [upscaleInfo, setUpscaleInfo] = useState<{ factor: number; width: number; height: number } | null>(null);
 
   const [variants, setVariants] = useState<Record<OCRVariantKey, OCRVariantResult>>({
     original: makeEmptyVariant('original'),
@@ -117,10 +128,14 @@ export function OCRStudioView({
   const [editingDetected, setEditingDetected] = useState<Question | null>(null);
 
   const applyPreprocess = useCallback(
-    async (rawUrl: string, nextSettings: PreprocessSettings) => {
+    async (rawUrl: string, nextSettings: PreprocessSettings, mode: OCRLayoutMode) => {
       setIsPreparingImages(true);
       try {
-        const res = await generateOCRVariants(rawUrl, nextSettings);
+        const res = await generateOCRVariants(rawUrl, nextSettings, mode);
+        binaryMaskRef.current = { mask: res.binaryMask, width: res.width, height: res.height };
+        setColumnDetection(res.columnDetection);
+        setTrimInfo(res.trimInfo);
+        setUpscaleInfo({ factor: res.upscaleFactor, width: res.width, height: res.height });
         setVariants((prev) => ({
           original: { ...prev.original, imageDataUrl: res.original },
           enhanced: { ...prev.enhanced, imageDataUrl: res.enhanced },
@@ -135,6 +150,15 @@ export function OCRStudioView({
     [notify]
   );
 
+  // Instantaneous column split recalculation when switching Auto / Single Column / 2-Column
+  const handleLayoutModeChange = (nextMode: OCRLayoutMode) => {
+    setLayoutMode(nextMode);
+    if (binaryMaskRef.current) {
+      const { mask, width, height } = binaryMaskRef.current;
+      setColumnDetection(detectColumnsFromBinary(mask, width, height, nextMode));
+    }
+  };
+
   const loadImageFile = useCallback(
     async (dataUrl: string, name: string, suggestedLang?: OCRLanguage, runImmediately = false) => {
       setSourceDataUrl(dataUrl);
@@ -145,17 +169,21 @@ export function OCRStudioView({
       setUnassignedLines([]);
       setEditedText('');
       setActiveDocId(createId('doc'));
+      setColumnDetection(null);
+      setTrimInfo(null);
+      setUpscaleInfo(null);
+      binaryMaskRef.current = null;
       setVariants({
         original: makeEmptyVariant('original'),
         enhanced: makeEmptyVariant('enhanced'),
         threshold: makeEmptyVariant('threshold'),
       });
-      await applyPreprocess(dataUrl, settings);
+      await applyPreprocess(dataUrl, settings, layoutMode);
       if (runImmediately) {
         autoRunRef.current = true;
       }
     },
-    [applyPreprocess, settings]
+    [applyPreprocess, settings, layoutMode]
   );
 
   const handleFileSelected = useCallback(
@@ -248,16 +276,22 @@ export function OCRStudioView({
         }));
 
         try {
-          const result = await runOCRVariant(imgUrl, language, key, (update) => {
-            setVariants((prev) => ({
-              ...prev,
-              [update.variant]: {
-                ...prev[update.variant],
-                progress: update.progress,
-                statusMessage: update.statusMessage,
-              },
-            }));
-          });
+          const result = await runOCRVariant(
+            imgUrl,
+            language,
+            key,
+            (update) => {
+              setVariants((prev) => ({
+                ...prev,
+                [update.variant]: {
+                  ...prev[update.variant],
+                  progress: update.progress,
+                  statusMessage: update.statusMessage,
+                },
+              }));
+            },
+            columnDetection ?? undefined
+          );
 
           const updatedVariant: OCRVariantResult = {
             ...variants[key],
@@ -266,6 +300,7 @@ export function OCRStudioView({
             wordCount: result.wordCount,
             lineCount: result.lineCount,
             durationMs: result.durationMs,
+            layoutUsed: result.layoutUsed,
             status: 'done',
             progress: 100,
             statusMessage: 'Complete',
@@ -421,6 +456,10 @@ export function OCRStudioView({
     setDetectedQuestions(null);
     setSelectedDetectedIds([]);
     setUnassignedLines([]);
+    setColumnDetection(null);
+    setTrimInfo(null);
+    setUpscaleInfo(null);
+    binaryMaskRef.current = null;
     setVariants({
       original: makeEmptyVariant('original'),
       enhanced: makeEmptyVariant('enhanced'),
@@ -635,6 +674,37 @@ export function OCRStudioView({
                       Mixed (বাংলা + EN)
                     </button>
                   </div>
+
+                  <div className="segmented" role="group" aria-label="Page column layout">
+                    <button
+                      id="layout-auto-btn"
+                      type="button"
+                      className={`segmented-btn ${layoutMode === 'auto' ? 'active' : ''}`}
+                      onClick={() => handleLayoutModeChange('auto')}
+                      disabled={isRunningOCR}
+                      title="Automatically detect 2-column vertical gutter"
+                    >
+                      Auto
+                    </button>
+                    <button
+                      id="layout-single-btn"
+                      type="button"
+                      className={`segmented-btn ${layoutMode === 'single' ? 'active' : ''}`}
+                      onClick={() => handleLayoutModeChange('single')}
+                      disabled={isRunningOCR}
+                    >
+                      Single Column
+                    </button>
+                    <button
+                      id="layout-twocol-btn"
+                      type="button"
+                      className={`segmented-btn ${layoutMode === 'two-column' ? 'active' : ''}`}
+                      onClick={() => handleLayoutModeChange('two-column')}
+                      disabled={isRunningOCR}
+                    >
+                      2-Column
+                    </button>
+                  </div>
                 </div>
 
                 <div className="ocr-toolbar-group">
@@ -679,6 +749,38 @@ export function OCRStudioView({
                 </div>
               </div>
 
+              {(columnDetection || trimInfo || upscaleInfo) && (
+                <div className="ocr-status-row" id="ocr-pipeline-status">
+                  {columnDetection && (
+                    <span className={`badge ${columnDetection.modeUsed === 'two-column' ? 'badge-accent' : ''}`}>
+                      {columnDetection.modeUsed === 'two-column'
+                        ? layoutMode === 'auto'
+                          ? `Auto 2-Column Detected (${Math.round(columnDetection.splitRatio * 100)}%)`
+                          : `2-Column Split (${Math.round(columnDetection.splitRatio * 100)}%)`
+                        : 'Single Column Layout'}
+                    </span>
+                  )}
+                  {trimInfo?.trimmed && (
+                    <span className="badge badge-success">
+                      Edges Trimmed ({trimInfo.left}L/{trimInfo.right}R/{trimInfo.top}T/{trimInfo.bottom}B px)
+                    </span>
+                  )}
+                  {upscaleInfo && (
+                    <span className="badge badge-info">
+                      {upscaleInfo.factor > 1.05
+                        ? `High-DPI ${upscaleInfo.factor}× (${upscaleInfo.width}×${upscaleInfo.height})`
+                        : `${upscaleInfo.width}×${upscaleInfo.height} px`}
+                    </span>
+                  )}
+                  {settings.suppressPencilMarks && (
+                    <span className="badge">Pencil-Mark Suppression ON</span>
+                  )}
+                  {settings.denoise && (
+                    <span className="badge">Median Denoise ON</span>
+                  )}
+                </div>
+              )}
+
               {showPreprocess && (
                 <div className="preprocess-panel">
                   <div className="slider-field">
@@ -721,7 +823,7 @@ export function OCRStudioView({
                     <input
                       type="range"
                       min={4}
-                      max={32}
+                      max={34}
                       value={settings.thresholdBias}
                       onChange={(e) =>
                         setSettings((s) => ({ ...s, thresholdBias: Number(e.target.value) }))
@@ -729,36 +831,81 @@ export function OCRStudioView({
                     />
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                    <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
-                      <input
-                        type="checkbox"
-                        checked={settings.sharpen}
-                        onChange={(e) =>
-                          setSettings((s) => ({ ...s, sharpen: e.target.checked }))
-                        }
-                      />
-                      Sharpen
-                    </label>
-                    <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
-                      <input
-                        type="checkbox"
-                        checked={settings.adaptiveThreshold}
-                        onChange={(e) =>
-                          setSettings((s) => ({ ...s, adaptiveThreshold: e.target.checked }))
-                        }
-                      />
-                      Adaptive
-                    </label>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end' }}>
                     <button
                       type="button"
-                      className="btn btn-sm"
+                      className="btn btn-sm btn-primary"
                       disabled={isPreparingImages || isRunningOCR}
-                      onClick={() => void applyPreprocess(sourceDataUrl, settings)}
+                      onClick={() => void applyPreprocess(sourceDataUrl, settings, layoutMode)}
                     >
                       <RefreshCw size={13} />
                       Re-generate
                     </button>
+                  </div>
+
+                  <div className="preprocess-toggles">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+                      <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
+                        <input
+                          type="checkbox"
+                          checked={settings.autoTrimBorders}
+                          onChange={(e) =>
+                            setSettings((s) => ({ ...s, autoTrimBorders: e.target.checked }))
+                          }
+                        />
+                        Auto-trim Borders
+                      </label>
+                      <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
+                        <input
+                          type="checkbox"
+                          checked={settings.highDpiUpscale}
+                          onChange={(e) =>
+                            setSettings((s) => ({ ...s, highDpiUpscale: e.target.checked }))
+                          }
+                        />
+                        High-DPI Upscale (2–2.5×)
+                      </label>
+                      <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
+                        <input
+                          type="checkbox"
+                          checked={settings.suppressPencilMarks}
+                          onChange={(e) =>
+                            setSettings((s) => ({ ...s, suppressPencilMarks: e.target.checked }))
+                          }
+                        />
+                        Suppress Pencil Marks
+                      </label>
+                      <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
+                        <input
+                          type="checkbox"
+                          checked={settings.denoise}
+                          onChange={(e) =>
+                            setSettings((s) => ({ ...s, denoise: e.target.checked }))
+                          }
+                        />
+                        Denoise
+                      </label>
+                      <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
+                        <input
+                          type="checkbox"
+                          checked={settings.sharpen}
+                          onChange={(e) =>
+                            setSettings((s) => ({ ...s, sharpen: e.target.checked }))
+                          }
+                        />
+                        Sharpen
+                      </label>
+                      <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
+                        <input
+                          type="checkbox"
+                          checked={settings.adaptiveThreshold}
+                          onChange={(e) =>
+                            setSettings((s) => ({ ...s, adaptiveThreshold: e.target.checked }))
+                          }
+                        />
+                        Adaptive
+                      </label>
+                    </div>
                   </div>
                 </div>
               )}
@@ -789,11 +936,20 @@ export function OCRStudioView({
 
                     <div className="variant-img-wrap">
                       {v.imageDataUrl ? (
-                        <img
-                          src={v.imageDataUrl}
-                          alt={`${v.label} preview`}
-                          onClick={() => setLightboxImg({ src: v.imageDataUrl, title: v.label })}
-                        />
+                        <div className="variant-img-stage">
+                          <img
+                            src={v.imageDataUrl}
+                            alt={`${v.label} preview`}
+                            onClick={() => setLightboxImg({ src: v.imageDataUrl, title: v.label })}
+                          />
+                          {columnDetection?.modeUsed === 'two-column' && (
+                            <div
+                              className="column-split-line"
+                              style={{ left: `${columnDetection.splitRatio * 100}%` }}
+                              title="Detected 2-column OCR split line"
+                            />
+                          )}
+                        </div>
                       ) : (
                         <Loader2 size={20} className="spinner" style={{ color: 'var(--ink-muted)' }} />
                       )}
@@ -857,8 +1013,8 @@ export function OCRStudioView({
                     type="button"
                     className="btn btn-sm"
                     onClick={() => {
-                      setEditedText((t) => cleanOCRText(t));
-                      notify('Cleaned whitespace and OCR artifacts.', 'info');
+                      setEditedText((t) => sanitizeOCRText(t));
+                      notify('Sanitized MCQ markers, badges, and whitespace.', 'info');
                     }}
                   >
                     Clean Spacing
@@ -1010,7 +1166,7 @@ export function OCRStudioView({
                             {q.chapter && <span className="badge badge-warning">{q.chapter}</span>}
                           </div>
 
-                          <div className="q-stem">{q.text}</div>
+                          <QuestionStem text={q.text} variant="card" />
 
                           {q.options.length > 0 && (
                             <div className="q-options-grid">

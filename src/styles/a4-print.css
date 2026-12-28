@@ -265,6 +265,21 @@
   word-break: break-word;
 }
 
+.paper-code-block {
+  margin: 1.5mm 0 1.2mm;
+  padding: 1.8mm 3mm;
+  background: #f6f7f8;
+  border: 0.5pt solid #c0c6cb;
+  border-radius: 1mm;
+  font-family: var(--font-mono);
+  font-size: 8.8pt;
+  line-height: 1.42;
+  color: #11161a;
+  white-space: pre;
+  overflow: hidden;
+  break-inside: avoid;
+}
+
 .paper-q-marks {
   font-weight: 700;
   font-size: 9.5pt;
