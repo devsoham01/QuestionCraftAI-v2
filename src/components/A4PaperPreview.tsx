@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ExamMetadata, PaperQuestion, PaperSection, QuestionPaper } from '../types';
-import { formatNumberForScript, getMarksTotal } from '../utils/textHelpers';
+import { formatNumberForScript, formatOptionBadge, getMarksTotal } from '../utils/textHelpers';
 import { QuestionStem } from './QuestionStem';
 
 interface A4PaperPreviewProps {
@@ -21,7 +21,7 @@ function chooseMcqGridClass(question: PaperQuestion, pref: ExamMetadata['mcqLayo
   if (pref === '2-col') return 'paper-mcq-2col';
   if (pref === '4-col') return 'paper-mcq-4col';
   const maxLen = question.options.reduce((max, o) => Math.max(max, o.text.length), 0);
-  if (question.options.length === 4 && maxLen <= 12) return 'paper-mcq-4col';
+  if (question.options.length === 4 && maxLen <= 14) return 'paper-mcq-4col';
   if (maxLen <= 44) return 'paper-mcq-2col';
   return 'paper-mcq-1col';
 }
@@ -150,7 +150,7 @@ function BlockRenderer({
           <div className={`paper-mcq-options ${chooseMcqGridClass(q, metadata.mcqLayout)}`}>
             {q.options.map((opt) => (
               <div key={opt.id} className="paper-mcq-opt">
-                <span className="paper-mcq-label">{opt.label}.</span>
+                <span className="paper-mcq-label">{formatOptionBadge(opt.label)}</span>
                 <span>{opt.text}</span>
               </div>
             ))}

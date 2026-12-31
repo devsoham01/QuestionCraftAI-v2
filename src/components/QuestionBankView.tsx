@@ -16,7 +16,7 @@ import {
 import type { ContentLanguage, Question, QuestionType } from '../types';
 import { QUESTION_TYPES, QUESTION_TYPE_LABELS } from '../types';
 import { exportBankAsJSON } from '../utils/storage';
-import { createId } from '../utils/textHelpers';
+import { createId, formatOptionBadge } from '../utils/textHelpers';
 import { QuestionEditorModal } from './QuestionEditorModal';
 import { QuestionStem } from './QuestionStem';
 
@@ -370,7 +370,7 @@ export function QuestionBankView({
                             key={opt.id}
                             className={`q-option-pill ${opt.isCorrect ? 'correct' : ''}`}
                           >
-                            <span className="q-opt-label">{opt.label}.</span>
+                            <span className="q-opt-label">{formatOptionBadge(opt.label)}</span>
                             <span>{opt.text}</span>
                           </div>
                         ))}

@@ -9,7 +9,9 @@ import {
   bengaliToLatinDigits,
   createId,
   detectLanguage,
+  getOptionLabel,
   isCodeLine,
+  normalizeCodeBlockIndentation,
   sanitizeOCRText,
 } from './textHelpers';
 
@@ -459,21 +461,34 @@ export function parseQuestionsFromText(rawText: string, sourceDocId?: string, so
       }
     }
 
-    // Assemble stem preserving line breaks & indentation around code blocks!
+    // Assemble stem: merge wrapped prose lines cleanly while keeping line breaks around code blocks
+    // and enforcing clean 4-space indentation inside every code block!
     const stemLines: string[] = [];
+    let codeGroup: string[] = [];
+
+    const flushCodeGroup = () => {
+      if (codeGroup.length > 0) {
+        stemLines.push(...normalizeCodeBlockIndentation(codeGroup));
+        codeGroup = [];
+      }
+    };
+
     for (let ci = 0; ci < stemChunks.length; ci++) {
       const chunk = stemChunks[ci];
       const prev = ci > 0 ? stemChunks[ci - 1] : null;
       if (chunk.isCode) {
-        stemLines.push(chunk.text);
-      } else if (prev && !prev.isCode) {
-        // Join wrapped prose lines with a single space
-        const lastIdx = stemLines.length - 1;
-        stemLines[lastIdx] = `${stemLines[lastIdx]} ${chunk.text}`.replace(/\s{2,}/g, ' ').trim();
+        codeGroup.push(chunk.text);
       } else {
-        stemLines.push(chunk.text);
+        flushCodeGroup();
+        if (prev && !prev.isCode) {
+          const lastIdx = stemLines.length - 1;
+          stemLines[lastIdx] = `${stemLines[lastIdx]} ${chunk.text}`.replace(/\s{2,}/g, ' ').trim();
+        } else {
+          stemLines.push(chunk.text);
+        }
       }
     }
+    flushCodeGroup();
 
     const stem = stemLines.join('\n').trim();
     if (!stem && options.length === 0) continue;
@@ -488,10 +503,21 @@ export function parseQuestionsFromText(rawText: string, sourceDocId?: string, so
       }
     }
 
+    // Standardize MCQ option labels sequentially so there is never an off-by-one shift (A->B->C->D or ক->খ->গ->ঘ)
+    const finalOptions: MCQOption[] = options.length >= 2
+      ? options.map((opt, idx) => {
+          const isBnOpt = /[ক-জ]/.test(options[0].label);
+          return {
+            ...opt,
+            label: getOptionLabel(idx, isBnOpt ? 'bengali' : 'latin'),
+          };
+        })
+      : options;
+
     const matchPairs = isMatchBlock ? parseMatchPairs(bodyForMatch) : [];
     const tentativeType = classifyQuestion(
       finalStem,
-      options,
+      finalOptions,
       subQuestions,
       matchPairs,
       marksFound ?? 0,
@@ -505,7 +531,7 @@ export function parseQuestionsFromText(rawText: string, sourceDocId?: string, so
 
     const combinedText = [
       finalStem,
-      ...options.map((o) => o.text),
+      ...finalOptions.map((o) => o.text),
       ...subQuestions.map((s) => s.text),
     ].join(' ');
 
@@ -515,7 +541,7 @@ export function parseQuestionsFromText(rawText: string, sourceDocId?: string, so
       type: tentativeType,
       language: detectLanguage(combinedText),
       text: finalStem,
-      options,
+      options: finalOptions,
       subQuestions,
       matchPairs,
       marks,

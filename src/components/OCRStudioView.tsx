@@ -44,6 +44,7 @@ import {
   countLines,
   countWords,
   createId,
+  formatOptionBadge,
   sanitizeOCRText,
 } from '../utils/textHelpers';
 import { QuestionEditorModal } from './QuestionEditorModal';
@@ -1138,7 +1139,7 @@ export function OCRStudioView({
                         <div className="q-body">
                           <div className="q-meta-row">
                             <span className="badge badge-info">
-                              #{q.originalNumber || idx + 1}
+                              {q.originalNumber || idx + 1}.
                             </span>
                             <select
                               className="select"
@@ -1172,7 +1173,7 @@ export function OCRStudioView({
                             <div className="q-options-grid">
                               {q.options.map((opt) => (
                                 <div key={opt.id} className="q-option-pill">
-                                  <span className="q-opt-label">{opt.label}.</span>
+                                  <span className="q-opt-label">{formatOptionBadge(opt.label)}</span>
                                   <span>{opt.text}</span>
                                 </div>
                               ))}
