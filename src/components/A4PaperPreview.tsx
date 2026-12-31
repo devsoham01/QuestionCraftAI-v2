@@ -231,8 +231,10 @@ export function A4PaperPreview({
     const list: LayoutBlock[] = [{ id: '__header__', kind: 'header' }];
     let continuousCounter = 0;
 
-    for (const section of paper.sections) {
-      if (!section.title && section.questions.length === 0) continue;
+    // Automatically hide empty sections (0 questions) from Live Preview & Exported PDF
+    const nonEmptySections = paper.sections.filter((s) => s.questions.length > 0);
+
+    for (const section of nonEmptySections) {
       list.push({
         id: `sec_${section.id}`,
         kind: 'section',
@@ -254,7 +256,7 @@ export function A4PaperPreview({
       }
     }
 
-    if (metadata.showEndMarker) {
+    if (metadata.showEndMarker && nonEmptySections.length > 0) {
       list.push({ id: '__end__', kind: 'end_marker' });
     }
     return list;
@@ -262,7 +264,10 @@ export function A4PaperPreview({
 
   const [pages, setPages] = useState<LayoutBlock[][]>(() => [blocks]);
 
-  // Real DOM-based A4 pagination so questions & MCQ options are never split awkwardly across pages
+  // Real DOM-based continuous A4 pagination:
+  // - Flows questions immediately below the Exam Info / Instructions header on Page 1.
+  // - Splits cleanly between individual questions when remaining height runs out.
+  // - Never pushes an entire section off Page 1 leaving massive blank space.
   useLayoutEffect(() => {
     const host = measureRef.current;
     if (!host) {
@@ -283,21 +288,19 @@ export function A4PaperPreview({
     const style = window.getComputedStyle(pageSample);
     const padTop = parseFloat(style.paddingTop) || 0;
     const padBottom = parseFloat(style.paddingBottom) || 0;
-    const innerHeight = pageSample.clientHeight - padTop - padBottom;
-    const footerHeight = footerSample ? footerSample.offsetHeight + 16 : 28;
+    const pageOuterH = pageSample.offsetHeight || 1123;
+    const innerHeight = Math.max(400, pageOuterH - padTop - padBottom);
+    const footerHeight = footerSample ? footerSample.offsetHeight + 16 : 32;
     const runningHeaderHeight =
       metadata.showRunningHeader && headerSample ? headerSample.offsetHeight + 18 : 0;
 
-    const firstPageMax = Math.max(120, innerHeight - footerHeight);
-    const nextPageMax = Math.max(120, innerHeight - footerHeight - runningHeaderHeight);
+    const firstPageMax = Math.max(200, innerHeight - footerHeight);
+    const nextPageMax = Math.max(200, innerHeight - footerHeight - runningHeaderHeight);
 
     const heights: number[] = [];
     blockEls.forEach((el) => {
       const rect = el.getBoundingClientRect();
-      const cs = window.getComputedStyle(el);
-      const mt = parseFloat(cs.marginTop) || 0;
-      const mb = parseFloat(cs.marginBottom) || 0;
-      heights.push(rect.height + mt + mb);
+      heights.push(rect.height);
     });
 
     const packed: LayoutBlock[][] = [];
@@ -308,14 +311,34 @@ export function A4PaperPreview({
       const block = blocks[i];
       const h = heights[i] ?? 24;
       const maxH = packed.length === 0 ? firstPageMax : nextPageMax;
+      const remaining = maxH - used;
 
-      // Prevent orphan section headings: peek next question height!
-      let extraNeeded = 0;
+      // Only avoid a truly orphaned section heading when there is very little space left
+      // (less than heading + ~120px) AND the first question actually fits on a fresh page.
+      // Never kick a whole section off Page 1 when Page 1 still has plenty of room!
+      let forceNewPage = false;
       if (block.kind === 'section' && i + 1 < blocks.length && blocks[i + 1].kind === 'question') {
-        extraNeeded = heights[i + 1] ?? 0;
+        const nextQH = heights[i + 1] ?? 0;
+        const headingPlusNext = h + nextQH;
+        const nextFitsOnFreshPage = headingPlusNext <= nextPageMax;
+        if (current.length > 0 && headingPlusNext > remaining && nextFitsOnFreshPage) {
+          // Push section + first question together only when Page 1 doesn't have >45% blank space left
+          // OR when the first question is genuinely compact enough that pushing feels cleaner.
+          const isMostlyEmptyFirstPage = packed.length === 0 && remaining > firstPageMax * 0.45;
+          if (!isMostlyEmptyFirstPage) {
+            forceNewPage = true;
+          }
+        }
+      } else if (current.length > 0 && used + h > maxH) {
+        // Individual question or end marker doesn't fit — push ONLY this item to next page
+        // (unless we're right below the header on a mostly-empty Page 1 and this single item is huge)
+        const onlyHeaderSoFar = packed.length === 0 && current.length === 1 && current[0].kind === 'header';
+        if (!onlyHeaderSoFar) {
+          forceNewPage = true;
+        }
       }
 
-      if (current.length > 0 && used + h + extraNeeded > maxH) {
+      if (forceNewPage) {
         packed.push(current);
         current = [block];
         used = h;
@@ -332,6 +355,7 @@ export function A4PaperPreview({
   }, [blocks, marginClass, fontClass, fontVersion, metadata.showRunningHeader, metadata.showPageNumbers, paper, onPageCountChange]);
 
   const totalPages = pages.length;
+  const hasAnyQuestions = paper.sections.some((s) => s.questions.length > 0);
 
   return (
     <>
@@ -347,7 +371,7 @@ export function A4PaperPreview({
           </div>
           <div className="a4-content">
             {blocks.map((block, idx) => (
-              <div key={block.id} data-block-idx={idx} style={{ flowRoot: 'true' } as React.CSSProperties}>
+              <div key={block.id} data-block-idx={idx} style={{ display: 'flow-root' }}>
                 <BlockRenderer block={block} paper={paper} />
               </div>
             ))}
@@ -392,6 +416,11 @@ export function A4PaperPreview({
                 {pageBlocks.map((block) => (
                   <BlockRenderer key={block.id} block={block} paper={paper} />
                 ))}
+                {isFirst && !hasAnyQuestions && (
+                  <div className="paper-empty-hint no-print">
+                    Add questions to any section in the left editor to populate this examination paper.
+                  </div>
+                )}
               </div>
 
               <div className="a4-footer">

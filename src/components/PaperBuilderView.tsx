@@ -768,7 +768,14 @@ export function PaperBuilderView({
                             />
                           </div>
                           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 5 }}>
-                            <span className="badge badge-accent">{secMarks} m</span>
+                            <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                              {section.questions.length === 0 && (
+                                <span className="badge" title="Empty sections are automatically hidden from the Live A4 Preview and Exported PDF">
+                                  Hidden
+                                </span>
+                              )}
+                              <span className="badge badge-accent">{secMarks} m</span>
+                            </div>
                             <div style={{ display: 'flex', gap: 2 }}>
                               <button
                                 type="button"

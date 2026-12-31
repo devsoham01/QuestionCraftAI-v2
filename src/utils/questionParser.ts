@@ -223,7 +223,7 @@ function defaultMarksForType(type: QuestionType): number {
   }
 }
 
-/** Matches either a numbered question start or a badge-cleaned question start (`Q.`, `[5]`, `[0]`) */
+/** Matches a numbered question start (with or without dot/paren before a question/code lead) or a badge-cleaned question start (`Q.`, `[5]`, `[0]`) */
 function matchQuestionStart(line: string): { num?: string; rest: string } | null {
   const m1 = line.match(QUESTION_START_RE);
   if (m1) {
@@ -233,6 +233,20 @@ function matchQuestionStart(line: string): { num?: string; rest: string } | null
   if (m2) {
     const rawNum = m2[2] && m2[2] !== '0' ? m2[2] : undefined;
     return { num: rawNum, rest: m2[3] };
+  }
+  // Handle OCR-dropped dot/paren right after a question number (e.g. `8 for ch in "AI":`, `9 নিচের কোনটি...?`)
+  const mBare = line.match(/^\s*([0-9০-৯]{1,2})\s+(.{6,})$/);
+  if (mBare) {
+    const rest = mBare[2].trim();
+    const numVal = Number(bengaliToLatinDigits(mBare[1]));
+    const looksLikeStart =
+      isCodeLine(rest) ||
+      /[?।:]$/.test(rest) ||
+      (/[\u0980-\u09FF]/.test(rest) && rest.length >= 16) ||
+      /^(?:which|what|how|why|when|where|who|in\s+python|the\s+output|find|state|define|choose|identify|name|if\s+a)/i.test(rest);
+    if (numVal >= 1 && numVal <= 200 && looksLikeStart) {
+      return { num: mBare[1], rest };
+    }
   }
   return null;
 }

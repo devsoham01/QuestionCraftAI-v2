@@ -31,20 +31,24 @@
   position: relative;
   overflow: hidden;
   box-sizing: border-box;
+  letter-spacing: normal;
+  word-spacing: normal;
+  font-kerning: none;
+  font-variant-ligatures: normal;
   -webkit-font-smoothing: antialiased;
 }
 
-/* Font Modes */
+/* Font Modes (bundled local webfonts with safe system fallbacks) */
 .a4-font-serif {
-  font-family: var(--font-serif-en);
+  font-family: 'Source Serif 4', 'Noto Serif Bengali', 'Times New Roman', Georgia, serif;
 }
 
 .a4-font-sans {
-  font-family: var(--font-sans-bn);
+  font-family: 'Noto Sans Bengali', 'Plus Jakarta Sans', 'Noto Serif Bengali', Arial, sans-serif;
 }
 
 .a4-font-bilingual {
-  font-family: 'Source Serif 4', 'Noto Serif Bengali', 'Noto Sans Bengali', Georgia, serif;
+  font-family: 'Source Serif 4', 'Noto Serif Bengali', 'Noto Sans Bengali', 'Times New Roman', Georgia, serif;
 }
 
 /* Margin Presets */
@@ -73,12 +77,12 @@
   flex-shrink: 0;
 }
 
-/* Content Body */
+/* Content Body — standard block flow prevents flex compression & keeps Page 1 continuous */
 .a4-content {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
+  flex: 1 1 auto;
+  display: block;
   overflow: hidden;
+  min-height: 0;
 }
 
 /* Footer */
@@ -130,13 +134,13 @@
   padding: 1mm 2.5mm;
   font-size: 8pt;
   font-weight: 700;
-  letter-spacing: 0.04em;
+  letter-spacing: normal;
 }
 
 .paper-institution {
   font-size: 16pt;
   font-weight: 700;
-  letter-spacing: 0.01em;
+  letter-spacing: normal;
   color: #0b0e11;
   line-height: 1.25;
 }
@@ -153,7 +157,7 @@
   margin-top: 2mm;
   color: #111417;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: normal;
 }
 
 /* Exam Metadata Grid */
@@ -166,7 +170,7 @@
 }
 
 .paper-meta-grid td {
-  padding: 1.3mm 2mm;
+  padding: 1.4mm 2.2mm;
   border: 0.6pt solid #6a7278;
   vertical-align: middle;
 }
@@ -175,6 +179,7 @@
   font-weight: 700;
   color: #1a1f24;
   white-space: nowrap;
+  padding-right: 1mm;
 }
 
 /* General Instructions */
@@ -182,7 +187,7 @@
   border: 0.75pt solid #8b9298;
   background: #fafafa;
   padding: 2.5mm 4mm;
-  margin-bottom: 4.5mm;
+  margin-bottom: 4mm;
   font-size: 9pt;
   line-height: 1.48;
 }
@@ -212,9 +217,19 @@
   gap: 10px;
   border-bottom: 1pt solid #1d2226;
   padding-bottom: 1mm;
-  margin-top: 4mm;
+  margin-top: 3.5mm;
   margin-bottom: 2.6mm;
-  break-after: avoid;
+}
+
+.paper-empty-hint {
+  text-align: center;
+  padding: 14mm 10mm;
+  margin-top: 8mm;
+  border: 0.75pt dashed #b9bfc4;
+  border-radius: 2mm;
+  color: #656e75;
+  font-size: 9.5pt;
+  font-style: italic;
 }
 
 .paper-section-title {
@@ -320,6 +335,7 @@
 .paper-mcq-label {
   font-weight: 700;
   flex-shrink: 0;
+  padding-right: 0.6mm;
 }
 
 /* Sub-questions */
@@ -387,7 +403,7 @@
   text-align: center;
   font-size: 9pt;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: normal;
   color: #2f363b;
   margin-top: 6mm;
   padding-top: 2mm;
