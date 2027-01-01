@@ -39,7 +39,6 @@ import {
 } from '../utils/imagePreprocess';
 import { runOCRVariant } from '../utils/ocrEngine';
 import { parseQuestionsFromText } from '../utils/questionParser';
-import { SAMPLE_DOCUMENTS } from '../utils/sampleData';
 import type { SampleDocumentAsset } from '../utils/sampleData';
 import {
   computeWordDiff,
@@ -619,36 +618,6 @@ export function OCRStudioView({
                 Choose Image File
               </button>
             </div>
-
-            <section className="surface">
-              <div className="surface-header">
-                <div className="surface-title">Or test with a real sample exam sheet</div>
-                <span className="badge badge-info">Runs live Tesseract OCR</span>
-              </div>
-              <div className="surface-padded">
-                <div className="sample-cards">
-                  {SAMPLE_DOCUMENTS.map((sample) => (
-                    <div key={sample.id} className="sample-card">
-                      <img src={sample.imageUrl} alt={sample.title} className="sample-thumb" />
-                      <div>
-                        <div style={{ fontWeight: 700, fontSize: 13.5 }}>{sample.title}</div>
-                        <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
-                          {sample.subtitle}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        onClick={() => void handleLoadSample(sample, true)}
-                      >
-                        <ScanText size={14} />
-                        Load &amp; Run OCR
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </section>
 
             <section className="surface">
               <div className="surface-header">

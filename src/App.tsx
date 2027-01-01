@@ -190,7 +190,6 @@ export function App() {
         onNavigate={setRoute}
         questionCount={questions.length}
         paperCount={papers.length}
-        ocrDocCount={ocrDocs.length}
         mobileOpen={mobileMenuOpen}
         onToggleMobile={setMobileMenuOpen}
       />

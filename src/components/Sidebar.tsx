@@ -15,7 +15,6 @@ interface SidebarProps {
   onNavigate: (route: AppRoute) => void;
   questionCount: number;
   paperCount: number;
-  ocrDocCount: number;
   mobileOpen: boolean;
   onToggleMobile: (open: boolean) => void;
 }
@@ -25,7 +24,6 @@ export function Sidebar({
   onNavigate,
   questionCount,
   paperCount,
-  ocrDocCount,
   mobileOpen,
   onToggleMobile,
 }: SidebarProps) {
@@ -36,7 +34,7 @@ export function Sidebar({
     badge?: number;
   }> = [
     { route: 'dashboard', label: 'Overview', icon: LayoutDashboard },
-    { route: 'ocr', label: 'OCR Studio', icon: ScanText, badge: ocrDocCount || undefined },
+    { route: 'ocr', label: 'OCR Studio', icon: ScanText },
     { route: 'bank', label: 'Question Bank', icon: Database, badge: questionCount || undefined },
     { route: 'builder', label: 'Paper Builder', icon: FileText, badge: paperCount || undefined },
   ];
