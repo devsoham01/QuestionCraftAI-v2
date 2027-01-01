@@ -123,6 +123,11 @@ export interface OCRDocument {
     durationMs?: number;
   }>;
   detectedCount: number;
+  /** Compressed preview thumbnail data URL so restored scans display their image without blowing localStorage quota */
+  previewImageDataUrl?: string;
+  layoutMode?: OCRLayoutMode;
+  detectedQuestions?: Question[];
+  unassignedLines?: string[];
 }
 
 export interface ExamMetadata {

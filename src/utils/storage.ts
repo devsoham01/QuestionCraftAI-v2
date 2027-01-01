@@ -42,7 +42,59 @@ export function loadOCRDocuments(): OCRDocument[] {
 
 export function saveOCRDocuments(docs: OCRDocument[]): void {
   // Store up to 30 most recent OCR documents to keep localStorage fast
-  writeJSON(STORAGE_KEYS.ocrDocs, docs.slice(0, 30));
+  const capped = docs.slice(0, 30);
+  if (writeJSON(STORAGE_KEYS.ocrDocs, capped)) return;
+
+  // Quota fallback 1: keep compressed preview images only on the 6 most recent entries
+  const trimmedOlder = capped.map((d, idx) =>
+    idx < 6 ? d : { ...d, previewImageDataUrl: undefined }
+  );
+  if (writeJSON(STORAGE_KEYS.ocrDocs, trimmedOlder)) return;
+
+  // Quota fallback 2: drop all thumbnails so extracted text & questions always save
+  const textOnly = capped.map((d) => ({ ...d, previewImageDataUrl: undefined }));
+  writeJSON(STORAGE_KEYS.ocrDocs, textOnly);
+}
+
+/**
+ * Downscales an uploaded image data URL into a lightweight JPEG thumbnail
+ * suitable for storing inside localStorage OCR history snapshots.
+ */
+export function createPreviewThumbnail(
+  dataUrl: string,
+  maxWidth = 720,
+  quality = 0.72
+): Promise<string> {
+  return new Promise((resolve) => {
+    if (!dataUrl || !dataUrl.startsWith('data:image/')) {
+      resolve('');
+      return;
+    }
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve('');
+          return;
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      } catch {
+        resolve('');
+      }
+    };
+    img.onerror = () => resolve('');
+    img.src = dataUrl;
+  });
 }
 
 export function defaultMetadata(): ExamMetadata {

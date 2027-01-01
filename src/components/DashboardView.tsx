@@ -20,6 +20,7 @@ interface DashboardViewProps {
   onNavigate: (route: AppRoute) => void;
   onLoadSample: (sample: SampleDocumentAsset) => void;
   onOpenPaper: (paperId: string) => void;
+  onOpenOCRDocument: (doc: OCRDocument) => void;
   onCreatePaper: () => void;
 }
 
@@ -30,6 +31,7 @@ export function DashboardView({
   onNavigate,
   onLoadSample,
   onOpenPaper,
+  onOpenOCRDocument,
   onCreatePaper,
 }: DashboardViewProps) {
   const mcqCount = questions.filter((q) => q.type === 'mcq').length;
@@ -255,17 +257,37 @@ export function DashboardView({
                 </div>
                 <div className="recent-list">
                   {ocrDocs.slice(0, 4).map((doc) => (
-                    <div key={doc.id} className="recent-item">
-                      <div>
-                        <div className="recent-item-title">{doc.fileName}</div>
-                        <div className="recent-item-meta">
-                          {doc.language} · Best: {doc.selectedVariant} · {doc.detectedCount} detected · {formatRelativeDate(doc.createdAt)}
+                    <button
+                      key={doc.id}
+                      type="button"
+                      className="recent-item recent-item-clickable"
+                      onClick={() => onOpenOCRDocument(doc)}
+                      title={`Restore "${doc.fileName}" in OCR Studio`}
+                    >
+                      <div className="recent-item-left">
+                        {doc.previewImageDataUrl && (
+                          <img
+                            src={doc.previewImageDataUrl}
+                            alt=""
+                            className="recent-thumb"
+                          />
+                        )}
+                        <div style={{ minWidth: 0 }}>
+                          <div className="recent-item-title">{doc.fileName}</div>
+                          <div className="recent-item-meta">
+                            {doc.language} · Best: {doc.selectedVariant} · {doc.detectedCount} detected · {formatRelativeDate(doc.createdAt)}
+                          </div>
                         </div>
                       </div>
-                      <span className="badge badge-success">
-                        {doc.variants[doc.selectedVariant]?.confidence ?? 0}% conf.
-                      </span>
-                    </div>
+                      <div className="recent-item-right">
+                        <span className="badge badge-success">
+                          {doc.variants[doc.selectedVariant]?.confidence ?? 0}% conf.
+                        </span>
+                        <span className="recent-open-link">
+                          Open <ArrowRight size={12} />
+                        </span>
+                      </div>
+                    </button>
                   ))}
                 </div>
               </section>

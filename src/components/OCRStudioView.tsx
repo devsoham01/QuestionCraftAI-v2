@@ -40,6 +40,7 @@ import {
 import { runOCRVariant } from '../utils/ocrEngine';
 import { parseQuestionsFromText } from '../utils/questionParser';
 import type { SampleDocumentAsset } from '../utils/sampleData';
+import { createPreviewThumbnail } from '../utils/storage';
 import {
   computeWordDiff,
   countLines,
@@ -54,7 +55,10 @@ import { QuestionStem } from './QuestionStem';
 interface OCRStudioViewProps {
   pendingSample: SampleDocumentAsset | null;
   onConsumePendingSample: () => void;
+  pendingOCRDoc: OCRDocument | null;
+  onConsumePendingOCRDoc: () => void;
   onSaveOCRDocument: (doc: OCRDocument) => void;
+  onUpdateOCRDocument: (docId: string, patch: Partial<OCRDocument>) => void;
   onAddQuestionsToBank: (questions: Question[]) => void;
   onSendQuestionsToPaper: (questions: Question[], targetSectionId?: string) => void;
   activePaperSections: Array<{ id: string; title: string }>;
@@ -89,7 +93,10 @@ function makeEmptyVariant(key: OCRVariantKey): OCRVariantResult {
 export function OCRStudioView({
   pendingSample,
   onConsumePendingSample,
+  pendingOCRDoc,
+  onConsumePendingOCRDoc,
   onSaveOCRDocument,
+  onUpdateOCRDocument,
   onAddQuestionsToBank,
   onSendQuestionsToPaper,
   activePaperSections,
@@ -99,9 +106,12 @@ export function OCRStudioView({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const autoRunRef = useRef(false);
+  const docSavedRef = useRef(false);
+  const previewThumbRef = useRef<string>('');
   const binaryMaskRef = useRef<{ mask: Uint8Array; width: number; height: number } | null>(null);
 
   const [sourceDataUrl, setSourceDataUrl] = useState<string>('');
+  const [hasRestoredSession, setHasRestoredSession] = useState(false);
   const [fileName, setFileName] = useState<string>('');
   const [language, setLanguage] = useState<OCRLanguage>('ben+eng');
   const [layoutMode, setLayoutMode] = useState<OCRLayoutMode>('auto');
@@ -171,6 +181,9 @@ export function OCRStudioView({
 
   const loadImageFile = useCallback(
     async (dataUrl: string, name: string, suggestedLang?: OCRLanguage, runImmediately = true) => {
+      setHasRestoredSession(false);
+      docSavedRef.current = false;
+      previewThumbRef.current = '';
       setSourceDataUrl(dataUrl);
       setFileName(name);
       if (suggestedLang) setLanguage(suggestedLang);
@@ -189,6 +202,9 @@ export function OCRStudioView({
         original: makeEmptyVariant('original'),
         enhanced: makeEmptyVariant('enhanced'),
         threshold: makeEmptyVariant('threshold'),
+      });
+      void createPreviewThumbnail(dataUrl).then((thumb) => {
+        if (thumb) previewThumbRef.current = thumb;
       });
       await applyPreprocess(dataUrl, settings, layoutMode);
       if (runImmediately) {
@@ -244,6 +260,76 @@ export function OCRStudioView({
       void handleLoadSample(sample, true);
     }
   }, [pendingSample, onConsumePendingSample, handleLoadSample]);
+
+  // Restore full OCR scan session triggered from Recent OCR Extractions on Overview
+  useEffect(() => {
+    if (!pendingOCRDoc) return;
+    const doc = pendingOCRDoc;
+    onConsumePendingOCRDoc();
+
+    const thumb = doc.previewImageDataUrl || '';
+    const bestKey = doc.selectedVariant || 'enhanced';
+    const restoredText = doc.editedText || doc.variants[bestKey]?.text || '';
+    const bestConf = doc.variants[bestKey]?.confidence ?? 0;
+
+    setHasRestoredSession(true);
+    docSavedRef.current = true;
+    previewThumbRef.current = thumb;
+    binaryMaskRef.current = null;
+    autoRunRef.current = false;
+
+    setActiveDocId(doc.id);
+    setFileName(doc.fileName);
+    setLanguage(doc.language);
+    if (doc.layoutMode) setLayoutMode(doc.layoutMode);
+    setSourceDataUrl(thumb);
+    setSelectedVariant(bestKey);
+    setEditedText(restoredText);
+    setColumnDetection(null);
+    setTrimInfo(null);
+    setUpscaleInfo(null);
+    setOcrProgress(100);
+    setOcrStatusLabel(bestConf > 0 ? `Ready · ${bestConf}% confidence` : 'Restored session');
+
+    const buildRestoredVariant = (key: OCRVariantKey): OCRVariantResult => {
+      const saved = doc.variants[key];
+      const text = saved?.text ?? '';
+      return {
+        ...makeEmptyVariant(key),
+        imageDataUrl: thumb,
+        text,
+        confidence: saved?.confidence ?? 0,
+        wordCount: saved?.wordCount ?? (text ? countWords(text) : 0),
+        lineCount: text ? countLines(text) : 0,
+        durationMs: saved?.durationMs,
+        status: text ? 'done' : 'idle',
+        progress: text ? 100 : 0,
+        statusMessage: text ? 'Restored' : undefined,
+      };
+    };
+
+    setVariants({
+      original: buildRestoredVariant('original'),
+      enhanced: buildRestoredVariant('enhanced'),
+      threshold: buildRestoredVariant('threshold'),
+    });
+
+    if (doc.detectedQuestions && doc.detectedQuestions.length > 0) {
+      setDetectedQuestions(doc.detectedQuestions);
+      setSelectedDetectedIds(doc.detectedQuestions.map((q) => q.id));
+      setUnassignedLines(doc.unassignedLines ?? []);
+    } else if (Array.isArray(doc.detectedQuestions)) {
+      setDetectedQuestions([]);
+      setSelectedDetectedIds([]);
+      setUnassignedLines(doc.unassignedLines ?? []);
+    } else {
+      setDetectedQuestions(null);
+      setSelectedDetectedIds([]);
+      setUnassignedLines([]);
+    }
+
+    notify(`Restored "${doc.fileName}" from Recent OCR Extractions.`, 'info');
+  }, [pendingOCRDoc, onConsumePendingOCRDoc, notify]);
 
   // Clipboard paste image support
   useEffect(() => {
@@ -364,8 +450,17 @@ export function OCRStudioView({
         setOcrProgress(100);
         setOcrStatusLabel(`Ready · ${best.confidence}% confidence`);
 
+        const docId = activeDocId || createId('doc');
+        if (!activeDocId) setActiveDocId(docId);
+        let thumb = previewThumbRef.current;
+        if (!thumb && sourceDataUrl) {
+          thumb = await createPreviewThumbnail(sourceDataUrl);
+          if (thumb) previewThumbRef.current = thumb;
+        }
+        docSavedRef.current = true;
+
         onSaveOCRDocument({
-          id: activeDocId || createId('doc'),
+          id: docId,
           fileName: fileName || 'uploaded-image.png',
           language,
           createdAt: new Date().toISOString(),
@@ -392,6 +487,10 @@ export function OCRStudioView({
             },
           },
           detectedCount: 0,
+          previewImageDataUrl: thumb || undefined,
+          layoutMode,
+          detectedQuestions: undefined,
+          unassignedLines: [],
         });
 
         notify(
@@ -405,9 +504,33 @@ export function OCRStudioView({
     } finally {
       setIsRunningOCR(false);
     }
-  }, [variants, isRunningOCR, language, activeDocId, fileName, columnDetection, onSaveOCRDocument, notify]);
+  }, [variants, isRunningOCR, language, activeDocId, fileName, columnDetection, layoutMode, sourceDataUrl, onSaveOCRDocument, notify]);
 
-  // Trigger auto-run when a sample finishes preprocessing
+  // Keep active history entry's text/variant synced as user edits (debounced)
+  useEffect(() => {
+    if (!docSavedRef.current || !activeDocId || isRunningOCR) return;
+    const timer = window.setTimeout(() => {
+      onUpdateOCRDocument(activeDocId, {
+        editedText,
+        selectedVariant,
+        language,
+        layoutMode,
+      });
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [editedText, selectedVariant, language, layoutMode, activeDocId, isRunningOCR, onUpdateOCRDocument]);
+
+  // Keep active history entry's detected questions synced after inline edits/deletions
+  useEffect(() => {
+    if (!docSavedRef.current || !activeDocId || detectedQuestions === null) return;
+    onUpdateOCRDocument(activeDocId, {
+      detectedCount: detectedQuestions.length,
+      detectedQuestions,
+      unassignedLines,
+    });
+  }, [detectedQuestions, unassignedLines, activeDocId, onUpdateOCRDocument]);
+
+  // Trigger auto-run when a sample or uploaded image finishes preprocessing
   useEffect(() => {
     if (autoRunRef.current && variants.original.imageDataUrl && !isPreparingImages && !isRunningOCR) {
       autoRunRef.current = false;
@@ -450,6 +573,16 @@ export function OCRStudioView({
     setUnassignedLines(parsed.unassignedLines);
     setSelectedDetectedIds(parsed.questions.map((q) => q.id));
 
+    // Persist detected questions onto the active OCR history snapshot
+    if (docSavedRef.current && activeDocId) {
+      onUpdateOCRDocument(activeDocId, {
+        editedText,
+        detectedCount: parsed.questions.length,
+        detectedQuestions: parsed.questions,
+        unassignedLines: parsed.unassignedLines,
+      });
+    }
+
     if (parsed.questions.length === 0) {
       notify(
         'No structured questions were automatically matched. Check numbering (e.g., 1., 2., ১.) and try again.',
@@ -458,6 +591,17 @@ export function OCRStudioView({
     } else {
       notify(`Detected ${parsed.questions.length} question${parsed.questions.length === 1 ? '' : 's'}. Review below before saving.`, 'success');
     }
+  };
+
+  const handleReExtract = async () => {
+    if (!sourceDataUrl || isRunningOCR || isPreparingImages) return;
+    if (!binaryMaskRef.current) {
+      // Restored session: regenerate preprocessing masks from stored thumbnail first
+      await applyPreprocess(sourceDataUrl, settings, layoutMode);
+      autoRunRef.current = true;
+      return;
+    }
+    void runAllVariantsOCR();
   };
 
   const handleSaveSelectedToBank = () => {
@@ -484,6 +628,9 @@ export function OCRStudioView({
   }, [variants]);
 
   const resetStudio = () => {
+    setHasRestoredSession(false);
+    docSavedRef.current = false;
+    previewThumbRef.current = '';
     setSourceDataUrl('');
     setFileName('');
     setEditedText('');
@@ -554,7 +701,7 @@ export function OCRStudioView({
           </p>
         </div>
         <div className="header-actions">
-          {sourceDataUrl && (
+          {(sourceDataUrl || hasRestoredSession) && (
             <button type="button" className="btn" onClick={resetStudio} disabled={isRunningOCR}>
               <RotateCcw size={15} />
               New Image
@@ -583,7 +730,7 @@ export function OCRStudioView({
       </header>
 
       <div className="page-body">
-        {!sourceDataUrl ? (
+        {!sourceDataUrl && !hasRestoredSession ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
             <div
               className={`dropzone ${isDragging ? 'dragging' : ''}`}
@@ -651,14 +798,24 @@ export function OCRStudioView({
             <div className="surface">
               <div className="ocr-simple-bar">
                 <div className="ocr-simple-left">
-                  <button
-                    type="button"
-                    className="ocr-thumb-btn"
-                    title="View uploaded image"
-                    onClick={() => setLightboxImg({ src: sourceDataUrl, title: fileName || 'Uploaded image' })}
-                  >
-                    <img src={sourceDataUrl} alt={fileName || 'Uploaded document'} />
-                  </button>
+                  {sourceDataUrl ? (
+                    <button
+                      type="button"
+                      className="ocr-thumb-btn"
+                      title="View uploaded image"
+                      onClick={() => setLightboxImg({ src: sourceDataUrl, title: fileName || 'Uploaded image' })}
+                    >
+                      <img src={sourceDataUrl} alt={fileName || 'Uploaded document'} />
+                    </button>
+                  ) : (
+                    <div
+                      className="ocr-thumb-btn"
+                      style={{ cursor: 'default', color: 'var(--ink-muted)', background: 'var(--bg-subtle)' }}
+                      title="Saved text session (no image preview stored)"
+                    >
+                      <FileText size={18} />
+                    </div>
+                  )}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
                     <span style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--ink-primary)', maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {fileName}
@@ -707,8 +864,8 @@ export function OCRStudioView({
                     id="run-ocr-btn"
                     type="button"
                     className={`btn btn-sm ${!editedText.trim() && !isRunningOCR ? 'btn-primary' : ''}`}
-                    disabled={isRunningOCR || isPreparingImages}
-                    onClick={() => void runAllVariantsOCR()}
+                    disabled={!sourceDataUrl || isRunningOCR || isPreparingImages}
+                    onClick={() => void handleReExtract()}
                   >
                     {isRunningOCR ? (
                       <>
@@ -891,8 +1048,8 @@ export function OCRStudioView({
                       <button
                         type="button"
                         className="btn btn-sm btn-primary"
-                        disabled={isRunningOCR || isPreparingImages}
-                        onClick={() => void runAllVariantsOCR()}
+                        disabled={!sourceDataUrl || isRunningOCR || isPreparingImages}
+                        onClick={() => void handleReExtract()}
                       >
                         <ScanText size={14} />
                         Re-run Comparison
@@ -1100,6 +1257,10 @@ export function OCRStudioView({
                                   />
                                 )}
                               </div>
+                            ) : hasRestoredSession ? (
+                              <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                                Saved text restored (no image preview stored)
+                              </span>
                             ) : (
                               <Loader2 size={20} className="spinner" style={{ color: 'var(--ink-muted)' }} />
                             )}

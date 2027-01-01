@@ -44,6 +44,7 @@ export function App() {
     papers.some((p) => p.id === activePaperId) ? activePaperId : papers[0]?.id ?? '';
 
   const [pendingSample, setPendingSample] = useState<SampleDocumentAsset | null>(null);
+  const [pendingOCRDoc, setPendingOCRDoc] = useState<OCRDocument | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   // Persist to localStorage automatically
@@ -67,6 +68,12 @@ export function App() {
       const rest = prev.filter((d) => d.id !== doc.id);
       return [doc, ...rest];
     });
+  }, []);
+
+  const handleUpdateOCRDocument = useCallback((docId: string, patch: Partial<OCRDocument>) => {
+    setOcrDocs((prev) =>
+      prev.map((d) => (d.id === docId ? { ...d, ...patch } : d))
+    );
   }, []);
 
   const handleAddQuestionsToBank = useCallback(
@@ -209,6 +216,10 @@ export function App() {
               setActivePaperId(id);
               setRoute('builder');
             }}
+            onOpenOCRDocument={(doc) => {
+              setPendingOCRDoc(doc);
+              setRoute('ocr');
+            }}
             onCreatePaper={() => handleCreatePaper()}
           />
         )}
@@ -217,7 +228,10 @@ export function App() {
           <OCRStudioView
             pendingSample={pendingSample}
             onConsumePendingSample={() => setPendingSample(null)}
+            pendingOCRDoc={pendingOCRDoc}
+            onConsumePendingOCRDoc={() => setPendingOCRDoc(null)}
             onSaveOCRDocument={handleSaveOCRDocument}
+            onUpdateOCRDocument={handleUpdateOCRDocument}
             onAddQuestionsToBank={handleAddQuestionsToBank}
             onSendQuestionsToPaper={(qs, targetSectionId) => {
               setQuestions((prev) => [...qs, ...prev]);
