@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ClipboardCopy,
   Database,
   FileText,
@@ -55,7 +57,9 @@ interface OCRStudioViewProps {
   onConsumePendingSample: () => void;
   onSaveOCRDocument: (doc: OCRDocument) => void;
   onAddQuestionsToBank: (questions: Question[]) => void;
-  onSendQuestionsToPaper: (questions: Question[]) => void;
+  onSendQuestionsToPaper: (questions: Question[], targetSectionId?: string) => void;
+  activePaperSections: Array<{ id: string; title: string }>;
+  activePaperTitle?: string;
   notify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }
 
@@ -89,6 +93,8 @@ export function OCRStudioView({
   onSaveOCRDocument,
   onAddQuestionsToBank,
   onSendQuestionsToPaper,
+  activePaperSections,
+  activePaperTitle,
   notify,
 }: OCRStudioViewProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -101,10 +107,13 @@ export function OCRStudioView({
   const [language, setLanguage] = useState<OCRLanguage>('ben+eng');
   const [layoutMode, setLayoutMode] = useState<OCRLayoutMode>('auto');
   const [settings, setSettings] = useState<PreprocessSettings>(DEFAULT_PREPROCESS_SETTINGS);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [showPreprocess, setShowPreprocess] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [isPreparingImages, setIsPreparingImages] = useState(false);
   const [isRunningOCR, setIsRunningOCR] = useState(false);
+  const [ocrProgress, setOcrProgress] = useState(0);
+  const [ocrStatusLabel, setOcrStatusLabel] = useState('');
   const [showDiff, setShowDiff] = useState(false);
   const [lightboxImg, setLightboxImg] = useState<{ src: string; title: string } | null>(null);
 
@@ -127,6 +136,7 @@ export function OCRStudioView({
   const [selectedDetectedIds, setSelectedDetectedIds] = useState<string[]>([]);
   const [unassignedLines, setUnassignedLines] = useState<string[]>([]);
   const [editingDetected, setEditingDetected] = useState<Question | null>(null);
+  const [targetSectionId, setTargetSectionId] = useState<string>('auto');
 
   const applyPreprocess = useCallback(
     async (rawUrl: string, nextSettings: PreprocessSettings, mode: OCRLayoutMode) => {
@@ -161,7 +171,7 @@ export function OCRStudioView({
   };
 
   const loadImageFile = useCallback(
-    async (dataUrl: string, name: string, suggestedLang?: OCRLanguage, runImmediately = false) => {
+    async (dataUrl: string, name: string, suggestedLang?: OCRLanguage, runImmediately = true) => {
       setSourceDataUrl(dataUrl);
       setFileName(name);
       if (suggestedLang) setLanguage(suggestedLang);
@@ -173,6 +183,8 @@ export function OCRStudioView({
       setColumnDetection(null);
       setTrimInfo(null);
       setUpscaleInfo(null);
+      setOcrProgress(0);
+      setOcrStatusLabel('Preparing image…');
       binaryMaskRef.current = null;
       setVariants({
         original: makeEmptyVariant('original'),
@@ -258,9 +270,13 @@ export function OCRStudioView({
     if (!variants.original.imageDataUrl || isRunningOCR) return;
     setIsRunningOCR(true);
     setDetectedQuestions(null);
+    setOcrProgress(4);
+    setOcrStatusLabel('Reading text from your image…');
 
-    const keys: OCRVariantKey[] = ['original', 'enhanced', 'threshold'];
+    // Run enhanced first so clean extracted text populates the editor immediately
+    const keys: OCRVariantKey[] = ['enhanced', 'original', 'threshold'];
     const completedResults: Partial<Record<OCRVariantKey, OCRVariantResult>> = {};
+    let streamedFirstText = false;
 
     setVariants((prev) => ({
       original: { ...prev.original, status: 'idle', progress: 0, error: undefined, statusMessage: 'Queued' },
@@ -269,7 +285,8 @@ export function OCRStudioView({
     }));
 
     try {
-      for (const key of keys) {
+      for (let ki = 0; ki < keys.length; ki++) {
+        const key = keys[ki];
         const imgUrl = variants[key].imageDataUrl;
         setVariants((prev) => ({
           ...prev,
@@ -282,6 +299,13 @@ export function OCRStudioView({
             language,
             key,
             (update) => {
+              const overall = Math.round(((ki + update.progress / 100) / keys.length) * 100);
+              setOcrProgress(Math.max(4, Math.min(99, overall)));
+              setOcrStatusLabel(
+                ki === 0
+                  ? `Extracting text… ${overall}%`
+                  : `Refining accuracy (pass ${ki + 1}/${keys.length})… ${overall}%`
+              );
               setVariants((prev) => ({
                 ...prev,
                 [update.variant]: {
@@ -312,6 +336,13 @@ export function OCRStudioView({
             ...prev,
             [key]: updatedVariant,
           }));
+
+          // Immediately display the first non-empty pass so the teacher doesn't wait blindly
+          if (!streamedFirstText && result.text.trim()) {
+            streamedFirstText = true;
+            setSelectedVariant(key);
+            setEditedText(result.text);
+          }
         } catch (err) {
           const msg = err instanceof Error ? err.message : 'OCR failed for this variant.';
           setVariants((prev) => ({
@@ -331,6 +362,8 @@ export function OCRStudioView({
         const best = doneList[0];
         setSelectedVariant(best.key);
         setEditedText(best.text);
+        setOcrProgress(100);
+        setOcrStatusLabel(`Ready · ${best.confidence}% confidence`);
 
         onSaveOCRDocument({
           id: activeDocId || createId('doc'),
@@ -363,16 +396,17 @@ export function OCRStudioView({
         });
 
         notify(
-          `OCR complete. Best match: ${best.label} (${best.confidence}% confidence).`,
+          `Text extracted cleanly (${best.confidence}% confidence). Review and click Detect Questions.`,
           'success'
         );
       } else {
-        notify('OCR could not extract text from the image. Try adjusting preprocessing or language.', 'error');
+        setOcrStatusLabel('');
+        notify('OCR could not extract text from the image. Try another language or Advanced OCR Options.', 'error');
       }
     } finally {
       setIsRunningOCR(false);
     }
-  }, [variants, isRunningOCR, language, activeDocId, fileName, onSaveOCRDocument, notify]);
+  }, [variants, isRunningOCR, language, activeDocId, fileName, columnDetection, onSaveOCRDocument, notify]);
 
   // Trigger auto-run when a sample finishes preprocessing
   useEffect(() => {
@@ -438,7 +472,7 @@ export function OCRStudioView({
     if (!detectedQuestions) return;
     const chosen = detectedQuestions.filter((q) => selectedDetectedIds.includes(q.id));
     if (chosen.length === 0) return;
-    onSendQuestionsToPaper(chosen);
+    onSendQuestionsToPaper(chosen, targetSectionId);
   };
 
   const bestVariantKey = useMemo<OCRVariantKey | null>(() => {
@@ -460,6 +494,9 @@ export function OCRStudioView({
     setColumnDetection(null);
     setTrimInfo(null);
     setUpscaleInfo(null);
+    setOcrProgress(0);
+    setOcrStatusLabel('');
+    setShowAdvanced(false);
     binaryMaskRef.current = null;
     setVariants({
       original: makeEmptyVariant('original'),
@@ -512,9 +549,9 @@ export function OCRStudioView({
     <>
       <header className="page-header">
         <div>
-          <h1>OCR Studio &amp; Comparison</h1>
+          <h1>OCR Studio</h1>
           <p className="page-header-subtitle">
-            Extract Bengali &amp; English text, compare Original, Enhanced, and Threshold views, then detect questions.
+            Upload a question paper or textbook page — we extract clean text automatically so you can detect and add questions in one click.
           </p>
         </div>
         <div className="header-actions">
@@ -641,15 +678,36 @@ export function OCRStudioView({
           </div>
         ) : (
           <>
-            {/* OCR Control Toolbar */}
+            {/* Simplified Single-Step Image & Language Bar */}
             <div className="surface">
-              <div className="ocr-toolbar">
-                <div className="ocr-toolbar-group">
-                  <span className="badge" style={{ maxWidth: 240, overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {fileName}
-                  </span>
+              <div className="ocr-simple-bar">
+                <div className="ocr-simple-left">
+                  <button
+                    type="button"
+                    className="ocr-thumb-btn"
+                    title="View uploaded image"
+                    onClick={() => setLightboxImg({ src: sourceDataUrl, title: fileName || 'Uploaded image' })}
+                  >
+                    <img src={sourceDataUrl} alt={fileName || 'Uploaded document'} />
+                  </button>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
+                    <span style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--ink-primary)', maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {fileName}
+                    </span>
+                    <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                      {isRunningOCR
+                        ? ocrStatusLabel || 'Reading text from your image…'
+                        : isPreparingImages
+                          ? 'Preparing image…'
+                          : bestVariantKey
+                            ? `Extracted using ${VARIANT_META[selectedVariant].label} (${variants[selectedVariant].confidence}% confidence)`
+                            : 'Ready to extract text'}
+                    </span>
+                  </div>
+                </div>
 
-                  <div className="segmented" role="group" aria-label="OCR language">
+                <div className="ocr-toolbar-group">
+                  <div className="segmented" role="group" aria-label="Document language">
                     <button
                       type="button"
                       className={`segmented-btn ${language === 'eng' ? 'active' : ''}`}
@@ -664,7 +722,7 @@ export function OCRStudioView({
                       onClick={() => setLanguage('ben')}
                       disabled={isRunningOCR}
                     >
-                      বাংলা (Bengali)
+                      বাংলা
                     </button>
                     <button
                       type="button"
@@ -676,335 +734,54 @@ export function OCRStudioView({
                     </button>
                   </div>
 
-                  <div className="segmented" role="group" aria-label="Page column layout">
-                    <button
-                      id="layout-auto-btn"
-                      type="button"
-                      className={`segmented-btn ${layoutMode === 'auto' ? 'active' : ''}`}
-                      onClick={() => handleLayoutModeChange('auto')}
-                      disabled={isRunningOCR}
-                      title="Automatically detect 2-column vertical gutter"
-                    >
-                      Auto
-                    </button>
-                    <button
-                      id="layout-single-btn"
-                      type="button"
-                      className={`segmented-btn ${layoutMode === 'single' ? 'active' : ''}`}
-                      onClick={() => handleLayoutModeChange('single')}
-                      disabled={isRunningOCR}
-                    >
-                      Single Column
-                    </button>
-                    <button
-                      id="layout-twocol-btn"
-                      type="button"
-                      className={`segmented-btn ${layoutMode === 'two-column' ? 'active' : ''}`}
-                      onClick={() => handleLayoutModeChange('two-column')}
-                      disabled={isRunningOCR}
-                    >
-                      2-Column
-                    </button>
-                  </div>
-                </div>
-
-                <div className="ocr-toolbar-group">
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${showPreprocess ? 'btn-success' : ''}`}
-                    onClick={() => setShowPreprocess((p) => !p)}
-                  >
-                    <SlidersHorizontal size={14} />
-                    Preprocess Tuning
-                  </button>
-
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, cursor: 'pointer', color: 'var(--ink-secondary)' }}>
-                    <input
-                      type="checkbox"
-                      checked={showDiff}
-                      onChange={(e) => setShowDiff(e.target.checked)}
-                      style={{ accentColor: 'var(--accent)' }}
-                    />
-                    Highlight Diffs
-                  </label>
-
                   <button
                     id="run-ocr-btn"
                     type="button"
-                    className="btn btn-primary"
+                    className={`btn btn-sm ${!editedText.trim() && !isRunningOCR ? 'btn-primary' : ''}`}
                     disabled={isRunningOCR || isPreparingImages}
                     onClick={() => void runAllVariantsOCR()}
                   >
                     {isRunningOCR ? (
                       <>
-                        <Loader2 size={15} className="spinner" />
-                        Running OCR…
+                        <Loader2 size={14} className="spinner" />
+                        Reading…
                       </>
                     ) : (
                       <>
-                        <ScanText size={15} />
-                        Run OCR Comparison
+                        <RefreshCw size={14} />
+                        Re-extract
                       </>
                     )}
                   </button>
                 </div>
               </div>
 
-              {(columnDetection || trimInfo || upscaleInfo) && (
-                <div className="ocr-status-row" id="ocr-pipeline-status">
-                  {columnDetection && (
-                    <span className={`badge ${columnDetection.modeUsed === 'two-column' ? 'badge-accent' : ''}`}>
-                      {columnDetection.modeUsed === 'two-column'
-                        ? layoutMode === 'auto'
-                          ? `Auto 2-Column Detected (${Math.round(columnDetection.splitRatio * 100)}%)`
-                          : `2-Column Split (${Math.round(columnDetection.splitRatio * 100)}%)`
-                        : 'Single Column Layout'}
-                    </span>
-                  )}
-                  {trimInfo?.trimmed && (
-                    <span className="badge badge-success">
-                      Edges Trimmed ({trimInfo.left}L/{trimInfo.right}R/{trimInfo.top}T/{trimInfo.bottom}B px)
-                    </span>
-                  )}
-                  {upscaleInfo && (
-                    <span className="badge badge-info">
-                      {upscaleInfo.factor > 1.05
-                        ? `Upscale ${upscaleInfo.factor}× (${upscaleInfo.width}×${upscaleInfo.height})`
-                        : `${upscaleInfo.width}×${upscaleInfo.height} px`}
-                    </span>
-                  )}
-                  {settings.suppressPencilMarks && (
-                    <span className="badge">Pencil-Mark Suppression ON</span>
-                  )}
-                  {settings.denoise && (
-                    <span className="badge">Median Denoise ON</span>
-                  )}
-                </div>
-              )}
-
-              {showPreprocess && (
-                <div className="preprocess-panel">
-                  <div className="slider-field">
-                    <label>
-                      <span>Contrast</span>
-                      <span>{settings.contrast}</span>
-                    </label>
-                    <input
-                      type="range"
-                      min={-30}
-                      max={90}
-                      value={settings.contrast}
-                      onChange={(e) =>
-                        setSettings((s) => ({ ...s, contrast: Number(e.target.value) }))
-                      }
+              {(isRunningOCR || isPreparingImages) && (
+                <div className="ocr-live-status" id="ocr-live-progress">
+                  <Loader2 size={15} className="spinner" />
+                  <span style={{ whiteSpace: 'nowrap' }}>
+                    {isPreparingImages ? 'Preparing image…' : ocrStatusLabel || 'Reading text…'}
+                  </span>
+                  <div className="progress-bar-track" style={{ flex: 1, maxWidth: 280 }}>
+                    <div
+                      className="progress-bar-fill"
+                      style={{ width: `${isPreparingImages ? 10 : ocrProgress}%` }}
                     />
-                  </div>
-
-                  <div className="slider-field">
-                    <label>
-                      <span>Brightness</span>
-                      <span>{settings.brightness}</span>
-                    </label>
-                    <input
-                      type="range"
-                      min={-40}
-                      max={40}
-                      value={settings.brightness}
-                      onChange={(e) =>
-                        setSettings((s) => ({ ...s, brightness: Number(e.target.value) }))
-                      }
-                    />
-                  </div>
-
-                  <div className="slider-field">
-                    <label>
-                      <span>Threshold Sensitivity</span>
-                      <span>{settings.thresholdBias}%</span>
-                    </label>
-                    <input
-                      type="range"
-                      min={4}
-                      max={34}
-                      value={settings.thresholdBias}
-                      onChange={(e) =>
-                        setSettings((s) => ({ ...s, thresholdBias: Number(e.target.value) }))
-                      }
-                    />
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end' }}>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-primary"
-                      disabled={isPreparingImages || isRunningOCR}
-                      onClick={() => void applyPreprocess(sourceDataUrl, settings, layoutMode)}
-                    >
-                      <RefreshCw size={13} />
-                      Re-generate
-                    </button>
-                  </div>
-
-                  <div className="preprocess-toggles">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
-                      <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
-                        <input
-                          type="checkbox"
-                          checked={settings.autoTrimBorders}
-                          onChange={(e) =>
-                            setSettings((s) => ({ ...s, autoTrimBorders: e.target.checked }))
-                          }
-                        />
-                        Auto-trim Borders
-                      </label>
-                      <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
-                        <input
-                          type="checkbox"
-                          checked={settings.highDpiUpscale}
-                          onChange={(e) =>
-                            setSettings((s) => ({ ...s, highDpiUpscale: e.target.checked }))
-                          }
-                        />
-                        Gentle Upscale (1.5–1.8×)
-                      </label>
-                      <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
-                        <input
-                          type="checkbox"
-                          checked={settings.suppressPencilMarks}
-                          onChange={(e) =>
-                            setSettings((s) => ({ ...s, suppressPencilMarks: e.target.checked }))
-                          }
-                        />
-                        Suppress Pencil Marks
-                      </label>
-                      <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
-                        <input
-                          type="checkbox"
-                          checked={settings.denoise}
-                          onChange={(e) =>
-                            setSettings((s) => ({ ...s, denoise: e.target.checked }))
-                          }
-                        />
-                        Denoise
-                      </label>
-                      <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
-                        <input
-                          type="checkbox"
-                          checked={settings.sharpen}
-                          onChange={(e) =>
-                            setSettings((s) => ({ ...s, sharpen: e.target.checked }))
-                          }
-                        />
-                        Sharpen
-                      </label>
-                      <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
-                        <input
-                          type="checkbox"
-                          checked={settings.adaptiveThreshold}
-                          onChange={(e) =>
-                            setSettings((s) => ({ ...s, adaptiveThreshold: e.target.checked }))
-                          }
-                        />
-                        Adaptive
-                      </label>
-                    </div>
                   </div>
                 </div>
               )}
             </div>
 
-            {/* 3-Way OCR Comparison Cards */}
-            <div className="compare-grid">
-              {(['original', 'enhanced', 'threshold'] as OCRVariantKey[]).map((key) => {
-                const v = variants[key];
-                const isSelected = selectedVariant === key;
-                const isBest = bestVariantKey === key;
-                return (
-                  <div
-                    key={key}
-                    id={`ocr-variant-${key}`}
-                    className={`variant-card ${isSelected ? 'selected' : ''}`}
-                  >
-                    <div className="variant-header">
-                      <div>
-                        <div className="variant-title">{v.label}</div>
-                        <div className="variant-subtitle">{v.description}</div>
-                      </div>
-                      <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
-                        {isBest && <span className="badge badge-success">Highest Conf.</span>}
-                        {isSelected && <span className="badge badge-accent">Active</span>}
-                      </div>
-                    </div>
-
-                    <div className="variant-img-wrap">
-                      {v.imageDataUrl ? (
-                        <div className="variant-img-stage">
-                          <img
-                            src={v.imageDataUrl}
-                            alt={`${v.label} preview`}
-                            onClick={() => setLightboxImg({ src: v.imageDataUrl, title: v.label })}
-                          />
-                          {columnDetection?.modeUsed === 'two-column' && (
-                            <div
-                              className="column-split-line"
-                              style={{ left: `${columnDetection.splitRatio * 100}%` }}
-                              title="Detected 2-column OCR split line"
-                            />
-                          )}
-                        </div>
-                      ) : (
-                        <Loader2 size={20} className="spinner" style={{ color: 'var(--ink-muted)' }} />
-                      )}
-                    </div>
-
-                    <div className="variant-metrics">
-                      <span>
-                        Conf:{' '}
-                        <strong>{v.status === 'done' ? `${v.confidence}%` : '—'}</strong>
-                      </span>
-                      <span>
-                        Words: <strong>{v.status === 'done' ? v.wordCount : '—'}</strong>
-                      </span>
-                      <span>
-                        {v.durationMs ? `${(v.durationMs / 1000).toFixed(1)}s` : 'Ready'}
-                      </span>
-                    </div>
-
-                    <div className="variant-text-area">{renderVariantText(v)}</div>
-
-                    <div className="variant-footer">
-                      <button
-                        type="button"
-                        className={`btn btn-sm ${isSelected ? 'btn-primary' : ''}`}
-                        disabled={v.status !== 'done'}
-                        onClick={() => handleSelectVariant(key)}
-                      >
-                        <CheckCircle2 size={13} />
-                        {isSelected ? 'Selected for Editing' : 'Use This Text'}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        disabled={!v.text}
-                        onClick={() => {
-                          void navigator.clipboard.writeText(v.text);
-                          notify(`Copied ${v.label} text.`, 'info');
-                        }}
-                        title="Copy extracted text"
-                      >
-                        <ClipboardCopy size={13} />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Editable Extracted Text Area */}
-            <section className="surface" style={{ marginTop: 18 }}>
+            {/* Primary Step: Clean Extracted Text Editor */}
+            <section className="surface" style={{ marginTop: 16 }}>
               <div className="surface-header">
                 <div className="surface-title">
-                  Editable Extracted Text
-                  <span className="badge badge-accent">{VARIANT_META[selectedVariant].label}</span>
+                  Clean Extracted Text
+                  {bestVariantKey && (
+                    <span className="badge badge-success">
+                      {variants[selectedVariant].confidence}% confidence
+                    </span>
+                  )}
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
@@ -1015,7 +792,7 @@ export function OCRStudioView({
                     className="btn btn-sm"
                     onClick={() => {
                       setEditedText((t) => sanitizeOCRText(t));
-                      notify('Sanitized MCQ markers, badges, and whitespace.', 'info');
+                      notify('Cleaned formatting and spacing.', 'info');
                     }}
                   >
                     Clean Spacing
@@ -1059,9 +836,350 @@ export function OCRStudioView({
                   rows={10}
                   value={editedText}
                   onChange={(e) => setEditedText(e.target.value)}
-                  placeholder="Extracted OCR text will appear here. You can fix any recognition mistakes before running automatic question detection…"
+                  placeholder={
+                    isRunningOCR || isPreparingImages
+                      ? 'Automatically reading text from your image…'
+                      : 'Extracted text will appear here. Fix any small typos if needed, then click Detect Questions.'
+                  }
                 />
               </div>
+            </section>
+
+            {/* Collapsed Advanced OCR Options (Power Users) */}
+            <section className="surface advanced-ocr-card" id="advanced-ocr-section">
+              <button
+                id="advanced-ocr-toggle-btn"
+                type="button"
+                className="advanced-ocr-toggle"
+                aria-expanded={showAdvanced}
+                onClick={() => setShowAdvanced((v) => !v)}
+              >
+                <span className="advanced-ocr-toggle-left">
+                  <SlidersHorizontal size={15} style={{ color: 'var(--accent)' }} />
+                  <span>Advanced OCR Options</span>
+                  <span className="advanced-ocr-hint">
+                    Compare 3 OCR variants, column layout &amp; image tuning
+                  </span>
+                </span>
+                {showAdvanced ? <ChevronUp size={17} /> : <ChevronDown size={17} />}
+              </button>
+
+              {showAdvanced && (
+                <div className="advanced-ocr-body">
+                  <div className="advanced-ocr-controls">
+                    <div className="ocr-toolbar-group">
+                      <div className="segmented" role="group" aria-label="Page column layout">
+                        <button
+                          id="layout-auto-btn"
+                          type="button"
+                          className={`segmented-btn ${layoutMode === 'auto' ? 'active' : ''}`}
+                          onClick={() => handleLayoutModeChange('auto')}
+                          disabled={isRunningOCR}
+                          title="Automatically detect 2-column vertical gutter"
+                        >
+                          Auto
+                        </button>
+                        <button
+                          id="layout-single-btn"
+                          type="button"
+                          className={`segmented-btn ${layoutMode === 'single' ? 'active' : ''}`}
+                          onClick={() => handleLayoutModeChange('single')}
+                          disabled={isRunningOCR}
+                        >
+                          Single Column
+                        </button>
+                        <button
+                          id="layout-twocol-btn"
+                          type="button"
+                          className={`segmented-btn ${layoutMode === 'two-column' ? 'active' : ''}`}
+                          onClick={() => handleLayoutModeChange('two-column')}
+                          disabled={isRunningOCR}
+                        >
+                          2-Column
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${showPreprocess ? 'btn-success' : ''}`}
+                        onClick={() => setShowPreprocess((p) => !p)}
+                      >
+                        <SlidersHorizontal size={14} />
+                        Preprocess Tuning
+                      </button>
+                    </div>
+
+                    <div className="ocr-toolbar-group">
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, cursor: 'pointer', color: 'var(--ink-secondary)' }}>
+                        <input
+                          type="checkbox"
+                          checked={showDiff}
+                          onChange={(e) => setShowDiff(e.target.checked)}
+                          style={{ accentColor: 'var(--accent)' }}
+                        />
+                        Highlight Diffs
+                      </label>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        disabled={isRunningOCR || isPreparingImages}
+                        onClick={() => void runAllVariantsOCR()}
+                      >
+                        <ScanText size={14} />
+                        Re-run Comparison
+                      </button>
+                    </div>
+                  </div>
+
+                  {(columnDetection || trimInfo || upscaleInfo) && (
+                    <div className="ocr-status-row" id="ocr-pipeline-status" style={{ borderRadius: 6, border: '1px solid var(--border-subtle)', marginBottom: 12 }}>
+                      {columnDetection && (
+                        <span className={`badge ${columnDetection.modeUsed === 'two-column' ? 'badge-accent' : ''}`}>
+                          {columnDetection.modeUsed === 'two-column'
+                            ? layoutMode === 'auto'
+                              ? `Auto 2-Column Detected (${Math.round(columnDetection.splitRatio * 100)}%)`
+                              : `2-Column Split (${Math.round(columnDetection.splitRatio * 100)}%)`
+                            : 'Single Column Layout'}
+                        </span>
+                      )}
+                      {trimInfo?.trimmed && (
+                        <span className="badge badge-success">
+                          Edges Trimmed ({trimInfo.left}L/{trimInfo.right}R/{trimInfo.top}T/{trimInfo.bottom}B px)
+                        </span>
+                      )}
+                      {upscaleInfo && (
+                        <span className="badge badge-info">
+                          {upscaleInfo.factor > 1.05
+                            ? `Upscale ${upscaleInfo.factor}× (${upscaleInfo.width}×${upscaleInfo.height})`
+                            : `${upscaleInfo.width}×${upscaleInfo.height} px`}
+                        </span>
+                      )}
+                      {settings.suppressPencilMarks && (
+                        <span className="badge">Pencil-Mark Suppression ON</span>
+                      )}
+                      {settings.denoise && (
+                        <span className="badge">Median Denoise ON</span>
+                      )}
+                    </div>
+                  )}
+
+                  {showPreprocess && (
+                    <div className="preprocess-panel" style={{ borderRadius: 6, border: '1px solid var(--border-subtle)', marginBottom: 14 }}>
+                      <div className="slider-field">
+                        <label>
+                          <span>Contrast</span>
+                          <span>{settings.contrast}</span>
+                        </label>
+                        <input
+                          type="range"
+                          min={-30}
+                          max={90}
+                          value={settings.contrast}
+                          onChange={(e) =>
+                            setSettings((s) => ({ ...s, contrast: Number(e.target.value) }))
+                          }
+                        />
+                      </div>
+
+                      <div className="slider-field">
+                        <label>
+                          <span>Brightness</span>
+                          <span>{settings.brightness}</span>
+                        </label>
+                        <input
+                          type="range"
+                          min={-40}
+                          max={40}
+                          value={settings.brightness}
+                          onChange={(e) =>
+                            setSettings((s) => ({ ...s, brightness: Number(e.target.value) }))
+                          }
+                        />
+                      </div>
+
+                      <div className="slider-field">
+                        <label>
+                          <span>Threshold Sensitivity</span>
+                          <span>{settings.thresholdBias}%</span>
+                        </label>
+                        <input
+                          type="range"
+                          min={4}
+                          max={34}
+                          value={settings.thresholdBias}
+                          onChange={(e) =>
+                            setSettings((s) => ({ ...s, thresholdBias: Number(e.target.value) }))
+                          }
+                        />
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end' }}>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          disabled={isPreparingImages || isRunningOCR}
+                          onClick={() => void applyPreprocess(sourceDataUrl, settings, layoutMode)}
+                        >
+                          <RefreshCw size={13} />
+                          Re-generate
+                        </button>
+                      </div>
+
+                      <div className="preprocess-toggles">
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+                          <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
+                            <input
+                              type="checkbox"
+                              checked={settings.autoTrimBorders}
+                              onChange={(e) =>
+                                setSettings((s) => ({ ...s, autoTrimBorders: e.target.checked }))
+                              }
+                            />
+                            Auto-trim Borders
+                          </label>
+                          <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
+                            <input
+                              type="checkbox"
+                              checked={settings.highDpiUpscale}
+                              onChange={(e) =>
+                                setSettings((s) => ({ ...s, highDpiUpscale: e.target.checked }))
+                              }
+                            />
+                            Gentle Upscale (1.5–1.8×)
+                          </label>
+                          <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
+                            <input
+                              type="checkbox"
+                              checked={settings.suppressPencilMarks}
+                              onChange={(e) =>
+                                setSettings((s) => ({ ...s, suppressPencilMarks: e.target.checked }))
+                              }
+                            />
+                            Suppress Pencil Marks
+                          </label>
+                          <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
+                            <input
+                              type="checkbox"
+                              checked={settings.denoise}
+                              onChange={(e) =>
+                                setSettings((s) => ({ ...s, denoise: e.target.checked }))
+                              }
+                            />
+                            Denoise
+                          </label>
+                          <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
+                            <input
+                              type="checkbox"
+                              checked={settings.sharpen}
+                              onChange={(e) =>
+                                setSettings((s) => ({ ...s, sharpen: e.target.checked }))
+                              }
+                            />
+                            Sharpen
+                          </label>
+                          <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
+                            <input
+                              type="checkbox"
+                              checked={settings.adaptiveThreshold}
+                              onChange={(e) =>
+                                setSettings((s) => ({ ...s, adaptiveThreshold: e.target.checked }))
+                              }
+                            />
+                            Adaptive
+                          </label>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 3-Way OCR Comparison Cards */}
+                  <div className="compare-grid" style={{ marginTop: 4 }}>
+                    {(['original', 'enhanced', 'threshold'] as OCRVariantKey[]).map((key) => {
+                      const v = variants[key];
+                      const isSelected = selectedVariant === key;
+                      const isBest = bestVariantKey === key;
+                      return (
+                        <div
+                          key={key}
+                          id={`ocr-variant-${key}`}
+                          className={`variant-card ${isSelected ? 'selected' : ''}`}
+                        >
+                          <div className="variant-header">
+                            <div>
+                              <div className="variant-title">{v.label}</div>
+                              <div className="variant-subtitle">{v.description}</div>
+                            </div>
+                            <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+                              {isBest && <span className="badge badge-success">Highest Conf.</span>}
+                              {isSelected && <span className="badge badge-accent">Active</span>}
+                            </div>
+                          </div>
+
+                          <div className="variant-img-wrap">
+                            {v.imageDataUrl ? (
+                              <div className="variant-img-stage">
+                                <img
+                                  src={v.imageDataUrl}
+                                  alt={`${v.label} preview`}
+                                  onClick={() => setLightboxImg({ src: v.imageDataUrl, title: v.label })}
+                                />
+                                {columnDetection?.modeUsed === 'two-column' && (
+                                  <div
+                                    className="column-split-line"
+                                    style={{ left: `${columnDetection.splitRatio * 100}%` }}
+                                    title="Detected 2-column OCR split line"
+                                  />
+                                )}
+                              </div>
+                            ) : (
+                              <Loader2 size={20} className="spinner" style={{ color: 'var(--ink-muted)' }} />
+                            )}
+                          </div>
+
+                          <div className="variant-metrics">
+                            <span>
+                              Conf:{' '}
+                              <strong>{v.status === 'done' ? `${v.confidence}%` : '—'}</strong>
+                            </span>
+                            <span>
+                              Words: <strong>{v.status === 'done' ? v.wordCount : '—'}</strong>
+                            </span>
+                            <span>
+                              {v.durationMs ? `${(v.durationMs / 1000).toFixed(1)}s` : 'Ready'}
+                            </span>
+                          </div>
+
+                          <div className="variant-text-area">{renderVariantText(v)}</div>
+
+                          <div className="variant-footer">
+                            <button
+                              type="button"
+                              className={`btn btn-sm ${isSelected ? 'btn-primary' : ''}`}
+                              disabled={v.status !== 'done'}
+                              onClick={() => handleSelectVariant(key)}
+                            >
+                              <CheckCircle2 size={13} />
+                              {isSelected ? 'Selected for Editing' : 'Use This Text'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              disabled={!v.text}
+                              onClick={() => {
+                                void navigator.clipboard.writeText(v.text);
+                                notify(`Copied ${v.label} text.`, 'info');
+                              }}
+                              title="Copy extracted text"
+                            >
+                              <ClipboardCopy size={13} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </section>
           </>
         )}
@@ -1076,7 +1194,7 @@ export function OCRStudioView({
                   {selectedDetectedIds.length} selected
                 </span>
               </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                 <button
                   type="button"
                   className="btn btn-sm"
@@ -1090,24 +1208,45 @@ export function OCRStudioView({
                 >
                   {selectedDetectedIds.length === detectedQuestions.length ? 'Deselect All' : 'Select All'}
                 </button>
+
+                <select
+                  id="ocr-target-section-select"
+                  aria-label="Target section in active paper"
+                  className="select"
+                  style={{ width: 'auto', minWidth: 160, height: 32, padding: '2px 8px', fontSize: 12.5 }}
+                  value={targetSectionId}
+                  onChange={(e) => setTargetSectionId(e.target.value)}
+                  title={`Choose where to add questions in ${activePaperTitle || 'your active paper'}`}
+                >
+                  <option value="auto">Auto-sort by type</option>
+                  {activePaperSections.map((sec) => (
+                    <option key={sec.id} value={sec.id}>
+                      → {sec.title}
+                    </option>
+                  ))}
+                </select>
+
                 <button
-                  id="save-detected-to-bank-btn"
+                  id="add-detected-to-paper-btn"
                   type="button"
                   className="btn btn-primary btn-sm"
                   disabled={selectedDetectedIds.length === 0}
-                  onClick={handleSaveSelectedToBank}
-                >
-                  <Database size={14} />
-                  Save to Question Bank
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-success btn-sm"
-                  disabled={selectedDetectedIds.length === 0}
                   onClick={handleSendSelectedToPaper}
+                  title="Saves to Question Bank automatically and adds straight to your active paper"
                 >
                   <FileText size={14} />
-                  Send to Paper Builder
+                  Add to Question Paper
+                </button>
+
+                <button
+                  id="save-detected-to-bank-btn"
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={selectedDetectedIds.length === 0}
+                  onClick={handleSaveSelectedToBank}
+                >
+                  <Database size={13} />
+                  Save to Bank Only
                 </button>
               </div>
             </div>

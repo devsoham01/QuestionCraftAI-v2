@@ -31,10 +31,11 @@ import { QUESTION_TYPE_LABELS } from '../types';
 import { exportA4PagesToPDF } from '../utils/pdfExport';
 import { INSTRUCTION_PRESETS } from '../utils/sampleData';
 import { createBlankPaper } from '../utils/storage';
-import { createId, getMarksTotal } from '../utils/textHelpers';
+import { createId, formatOptionBadge, getMarksTotal } from '../utils/textHelpers';
 import { A4PaperPreview } from './A4PaperPreview';
 import { BankPickerModal } from './BankPickerModal';
 import { QuestionEditorModal } from './QuestionEditorModal';
+import { QuestionStem } from './QuestionStem';
 
 interface PaperBuilderViewProps {
   papers: QuestionPaper[];
@@ -819,12 +820,10 @@ export function PaperBuilderView({
                                   <div style={{ display: 'flex', gap: 6, flex: 1, minWidth: 0 }}>
                                     <span className="paper-q-num">{qIdx + 1}.</span>
                                     <div style={{ flex: 1, minWidth: 0 }}>
-                                      <div style={{ fontSize: 13, lineHeight: 1.45, fontFamily: 'var(--font-sans-bn)' }}>
-                                        {pq.text}
-                                      </div>
+                                      <QuestionStem text={pq.text} variant="card" />
                                       {pq.options.length > 0 && (
-                                        <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 3 }}>
-                                          {pq.options.map((o) => `${o.label}. ${o.text}`).join('  ·  ')}
+                                        <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 4 }}>
+                                          {pq.options.map((o) => `${formatOptionBadge(o.label)} ${o.text}`).join('  ·  ')}
                                         </div>
                                       )}
                                     </div>

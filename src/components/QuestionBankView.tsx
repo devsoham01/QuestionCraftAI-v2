@@ -40,6 +40,7 @@ export function QuestionBankView({
   const [typeFilter, setTypeFilter] = useState<QuestionType | 'all'>('all');
   const [langFilter, setLangFilter] = useState<ContentLanguage | 'all'>('all');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
   const [editing, setEditing] = useState<Partial<Question> | null>(null);
   const [isAdding, setIsAdding] = useState(false);
 
@@ -234,9 +235,58 @@ export function QuestionBankView({
           </select>
 
           {filtered.length > 0 && (
-            <button type="button" className="btn btn-sm" onClick={toggleSelectAllFiltered}>
-              {filtered.every((q) => selectedIds.includes(q.id)) ? 'Deselect Shown' : 'Select Shown'}
+            <button
+              id="bank-select-all-btn"
+              type="button"
+              className="btn btn-sm"
+              onClick={toggleSelectAllFiltered}
+            >
+              {filtered.every((q) => selectedIds.includes(q.id)) ? 'Deselect All' : 'Select All'}
             </button>
+          )}
+
+          {questions.length > 0 && (
+            confirmDeleteAll ? (
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <button
+                  id="bank-confirm-delete-all-btn"
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  onClick={() => {
+                    const count = selectedIds.length > 0 ? selectedIds.length : questions.length;
+                    if (selectedIds.length > 0) {
+                      onChangeQuestions(questions.filter((q) => !selectedIds.includes(q.id)));
+                    } else {
+                      onChangeQuestions([]);
+                    }
+                    setSelectedIds([]);
+                    setConfirmDeleteAll(false);
+                    notify(`Deleted ${count} question${count === 1 ? '' : 's'} from bank.`, 'info');
+                  }}
+                >
+                  <Trash2 size={14} />
+                  Confirm Delete ({selectedIds.length > 0 ? selectedIds.length : questions.length})
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setConfirmDeleteAll(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                id="bank-delete-all-btn"
+                type="button"
+                className="btn btn-sm"
+                style={{ color: 'var(--danger)', borderColor: 'var(--danger-border)' }}
+                onClick={() => setConfirmDeleteAll(true)}
+              >
+                <Trash2 size={14} />
+                {selectedIds.length > 0 ? `Delete (${selectedIds.length})` : 'Delete All'}
+              </button>
+            )
           )}
         </div>
 

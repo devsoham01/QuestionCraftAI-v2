@@ -234,6 +234,25 @@ function matchQuestionStart(line: string): { num?: string; rest: string } | null
     const rawNum = m2[2] && m2[2] !== '0' ? m2[2] : undefined;
     return { num: rawNum, rest: m2[3] };
   }
+  // Handle OCR-corrupted paren badges like `(12 ...`, `(12) ...`, `(ie) ...`, `(ie ...`, `ie) ...`
+  const mCorruptParen = line.match(
+    /^\s*(?:\(\s*([0-9০-৯iIl|!]{1,3}|[iIl1]e)\s*\)?|([iIl1]e)\s*\))\s+(.{6,})$/i
+  );
+  if (mCorruptParen) {
+    const rawBadge = mCorruptParen[1] || mCorruptParen[2] || '';
+    const rest = mCorruptParen[3].trim();
+    const isDigitBadge = /^[0-9০-৯iIl|!]{1,3}$/.test(rawBadge);
+    const numVal = isDigitBadge
+      ? Number(
+          bengaliToLatinDigits(rawBadge)
+            .replace(/[iIl|!]/g, '1')
+        )
+      : NaN;
+    const validNum = Number.isFinite(numVal) && numVal >= 1 && numVal <= 200 ? String(numVal) : undefined;
+    if (isDigitBadge ? Boolean(validNum) : true) {
+      return { num: validNum, rest };
+    }
+  }
   // Handle OCR-dropped dot/paren right after a question number (e.g. `8 for ch in "AI":`, `9 নিচের কোনটি...?`)
   const mBare = line.match(/^\s*([0-9০-৯]{1,2})\s+(.{6,})$/);
   if (mBare) {
@@ -301,7 +320,26 @@ export function parseQuestionsFromText(rawText: string, sourceDocId?: string, so
     }
 
     // Detect start of a new numbered or badge-cleaned question
-    const qStart = matchQuestionStart(trimmed);
+    let qStart = matchQuestionStart(trimmed);
+    if (!qStart && currentBlock) {
+      const seenOptionD = currentBlock.lines.some((l) =>
+        /(?:^|\s{1,})(?:\([Dঘ]\)|[Dঘ][.)।:])\s+\S/i.test(l)
+      );
+      if (seenOptionD) {
+        const fakeE = trimmed.match(/^(?:\(\s*([Eeঙ]|1e|ie)\s*\)?|\[([Eeঙ])\])\s+(.{6,})$/i);
+        if (fakeE) {
+          const rest = fakeE[3].trim();
+          const readsLikeStem =
+            isCodeLine(rest) ||
+            /[?।:]$/.test(rest) ||
+            (/[\u0980-\u09FF]/.test(rest) && rest.length >= 16) ||
+            rest.length >= 28;
+          if (readsLikeStem) {
+            qStart = { rest };
+          }
+        }
+      }
+    }
     if (qStart) {
       // Guard: inside an active code snippet, don't split on accidental line like `1. x` if indented heavily
       const leadingSpaces = (rawLine.match(/^([ \t]+)/)?.[1] || '').replace(/\t/g, '    ').length;
@@ -468,7 +506,17 @@ export function parseQuestionsFromText(rawText: string, sourceDocId?: string, so
       }
 
       if (inOptions && options.length > 0 && !lineWithoutMarks.includes('?')) {
-        options[options.length - 1].text = `${options[options.length - 1].text} ${lineWithoutMarks}`.trim();
+        // Never glue a new question-like/code/badge line after 4 complete options (A)-(D)
+        const afterFourOptions = options.length >= 4;
+        const looksLikeNewItem =
+          afterFourOptions &&
+          (isCodeLine(lineWithoutMarks) ||
+            /^[(\[]/.test(lineWithoutMarks) ||
+            lineWithoutMarks.length > 35 ||
+            /[।:]$/.test(lineWithoutMarks));
+        if (!looksLikeNewItem) {
+          options[options.length - 1].text = `${options[options.length - 1].text} ${lineWithoutMarks}`.trim();
+        }
       } else {
         stemChunks.push({ text: lineWithoutMarks, isCode: false });
         if (MATCH_RE.test(lineWithoutMarks)) isMatchBlock = true;

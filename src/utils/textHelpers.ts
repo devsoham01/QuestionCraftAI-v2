@@ -315,28 +315,29 @@ function normalizeQuestionBadges(lines: string[]): {
       }
     }
 
-    // 3. Unclosed or closed paren numeric badge: `(13 নিচের...`, `(i3 ...`, `(12) ...`
-    const parenNumBadge = trimmed.match(/^\(\s*([0-9০-৯iIl]{1,3})\s*\)?\s+(.{4,})$/);
+    // 3. Unclosed or closed paren numeric/digit-like badge: `(13 নিচের...`, `(i3 ...`, `(12) ...`, `(12 ...`
+    const parenNumBadge = trimmed.match(/^\(\s*([0-9০-৯iIl|!]{1,3})\s*\)?\s+(.{4,})$/);
     if (parenNumBadge) {
       const rest = parenNumBadge[2].trim();
       const parsed = parseCorruptedBadgeNumber(parenNumBadge[1]);
-      if (parsed !== null && looksLikeQuestionLead(rest, nextLine)) {
+      if (parsed !== null && (looksLikeQuestionLead(rest, nextLine) || rest.length >= 14)) {
         entries.push({ lineIdx: i, numHint: parsed, rest, wasExplicitClean: false });
         protectedQuestionLines.add(i);
         continue;
       }
     }
 
-    // 4. Corrupted alpha/circular question badges: `ie)`, `1e)`, `(C)`, `(D)`, `(A)`, `(B)`, `(ট্রে`, `●`, `◉`, `®`, `©`, `@`
+    // 4. Corrupted alpha/circular question badges: `(ie)`, `(ie`, `ie)`, `(C)`, `(D)`, `(A)`, `(B)`, `(ট্রে`, `●`, `◉`, `®`, `©`, `@`
     //    STRICTLY only when followed by a question stem, code block, or long Bengali sentence (>25 chars)!
     const corruptGlyphBadge = trimmed.match(
-      /^(?:([iIl1]e)\s*\)|\(\s*([A-DⒶⒷⒸⒹ®©@])\s*\)|\[\s*([A-DⒶⒷⒸⒹ®©@])\s*[\]J]|\(\s*ট্রে?|\[\s*ট্রে?|[ⒶⒷⒸⒹ●◉◎■□◆◇►▸▪▫•®@]|©(?!\s*(?:19|20)\d{2}\b))\s*[\])।.:–—\-]*\s*(.{4,})$/i
+      /^(?:\(\s*([iIl1]e)\s*\)?|([iIl1]e)\s*\)|\(\s*([A-DⒶⒷⒸⒹ®©@])\s*\)|\[\s*([A-DⒶⒷⒸⒹ®©@])\s*[\]J]|\(\s*ট্রে?|\[\s*ট্রে?|[ⒶⒷⒸⒹ●◉◎■□◆◇►▸▪▫•®@]|©(?!\s*(?:19|20)\d{2}\b))\s*[\])।.:–—\-]*\s*(.{4,})$/i
     );
     if (corruptGlyphBadge) {
-      const rest = corruptGlyphBadge[4].trim();
+      const isExplicitIe = Boolean(corruptGlyphBadge[1] || corruptGlyphBadge[2]);
+      const rest = corruptGlyphBadge[5].trim();
       // Guard: ensure it's NOT a multi-option inline line like `(A) 1   (B) 2`
       const hasInlineOptions = /(?:^|\s{2,})(?:\([B-D]\)|[B-D][.)]|[ⒷⒸⒹ®©])\s+\S/.test(rest);
-      if (!hasInlineOptions && looksLikeQuestionLead(rest, nextLine)) {
+      if (!hasInlineOptions && (looksLikeQuestionLead(rest, nextLine) || (isExplicitIe && rest.length >= 10))) {
         entries.push({ lineIdx: i, numHint: null, rest, wasExplicitClean: false });
         protectedQuestionLines.add(i);
         continue;

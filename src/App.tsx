@@ -79,7 +79,7 @@ export function App() {
   );
 
   const handleAddQuestionsToActivePaper = useCallback(
-    (incoming: Question[], navigateToBuilder = true) => {
+    (incoming: Question[], navigateToBuilder = true, targetSectionId?: string, savedToBank = false) => {
       if (incoming.length === 0) return;
       setPapers((prev) =>
         prev.map((paper) => {
@@ -94,14 +94,21 @@ export function App() {
             });
           }
 
-          // Smart section placement: MCQs go into first MCQ-titled section; non-MCQs prefer matching type section, else first non-MCQ section
+          const explicitIdx =
+            targetSectionId && targetSectionId !== 'auto'
+              ? sections.findIndex((s) => s.id === targetSectionId)
+              : -1;
+
+          // Smart section placement when auto-sorting: MCQs go into first MCQ-titled section
           const mcqIdx = sections.findIndex((s) => /mcq|multiple|choice|বহুনির্বাচনী/i.test(`${s.title} ${s.subtitle}`));
           const nonMcqIdx = sections.findIndex((s) => !/mcq|multiple|choice|বহুনির্বাচনী/i.test(`${s.title} ${s.subtitle}`));
           const longIdx = sections.findIndex((s) => /long|broad|essay|রচনামূলক/i.test(`${s.title} ${s.subtitle}`));
 
           for (const q of incoming) {
             let targetIdx = 0;
-            if (q.type === 'mcq') {
+            if (explicitIdx >= 0) {
+              targetIdx = explicitIdx;
+            } else if (q.type === 'mcq') {
               targetIdx = mcqIdx >= 0 ? mcqIdx : 0;
             } else if (q.type === 'long' && longIdx >= 0) {
               targetIdx = longIdx;
@@ -132,10 +139,18 @@ export function App() {
         })
       );
 
-      notify(`Added ${incoming.length} question${incoming.length === 1 ? '' : 's'} to active paper.`, 'success');
+      const activePaperSnapshot = papers.find((p) => p.id === resolvedActivePaperId) ?? papers[0];
+      const explicitSection =
+        targetSectionId && targetSectionId !== 'auto'
+          ? activePaperSnapshot?.sections.find((s) => s.id === targetSectionId)
+          : undefined;
+      const plural = incoming.length === 1 ? '' : 's';
+      const prefix = savedToBank ? 'Saved to Bank & added' : 'Added';
+      const dest = explicitSection?.title || 'active paper';
+      notify(`${prefix} ${incoming.length} question${plural} to ${dest}.`, 'success');
       if (navigateToBuilder) setRoute('builder');
     },
-    [resolvedActivePaperId, notify]
+    [papers, resolvedActivePaperId, notify]
   );
 
   const handleCreatePaper = useCallback(
@@ -164,6 +179,9 @@ export function App() {
   const handleUpdatePaper = useCallback((updated: QuestionPaper) => {
     setPapers((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
   }, []);
+
+  const activePaper = papers.find((p) => p.id === resolvedActivePaperId) ?? papers[0];
+  const activePaperSections = activePaper?.sections.map((s) => ({ id: s.id, title: s.title })) ?? [];
 
   return (
     <div className="app-shell">
@@ -202,10 +220,12 @@ export function App() {
             onConsumePendingSample={() => setPendingSample(null)}
             onSaveOCRDocument={handleSaveOCRDocument}
             onAddQuestionsToBank={handleAddQuestionsToBank}
-            onSendQuestionsToPaper={(qs) => {
+            onSendQuestionsToPaper={(qs, targetSectionId) => {
               setQuestions((prev) => [...qs, ...prev]);
-              handleAddQuestionsToActivePaper(qs, true);
+              handleAddQuestionsToActivePaper(qs, true, targetSectionId, true);
             }}
+            activePaperSections={activePaperSections}
+            activePaperTitle={activePaper?.metadata.examName || activePaper?.title || 'Active Paper'}
             notify={notify}
           />
         )}
