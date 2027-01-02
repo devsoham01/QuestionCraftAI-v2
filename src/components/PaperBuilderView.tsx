@@ -32,7 +32,15 @@ import { QUESTION_TYPE_LABELS } from '../types';
 import { exportA4PagesToPDF } from '../utils/pdfExport';
 import { INSTRUCTION_PRESETS } from '../utils/sampleData';
 import { createBlankPaper } from '../utils/storage';
-import { createId, formatNumberForScript, formatOptionBadge, getMarksTotal } from '../utils/textHelpers';
+import {
+  createId,
+  formatMarksValue,
+  formatNumberForScript,
+  formatOptionBadge,
+  getMarksTotal,
+  getPaperTotalMarks,
+  roundMarks,
+} from '../utils/textHelpers';
 import { A4PaperPreview } from './A4PaperPreview';
 import { BankPickerModal } from './BankPickerModal';
 import { QuestionEditorModal } from './QuestionEditorModal';
@@ -91,12 +99,11 @@ export function PaperBuilderView({
   const paper = papers.find((p) => p.id === activePaperId) ?? papers[0];
   if (!paper) return null;
 
-  const totalQuestionMarks = paper.sections.reduce(
-    (sum, s) => sum + getMarksTotal(s.questions),
-    0
-  );
+  const isAutoFullMarks = paper.metadata.autoFullMarks !== false;
+  const totalQuestionMarks = getPaperTotalMarks(paper.sections);
+  const effectiveFullMarks = isAutoFullMarks ? totalQuestionMarks : paper.metadata.fullMarks;
   const totalQuestions = paper.sections.reduce((sum, s) => sum + s.questions.length, 0);
-  const marksDiff = totalQuestionMarks - paper.metadata.fullMarks;
+  const marksDiff = roundMarks(totalQuestionMarks - effectiveFullMarks);
 
   const patchMeta = <K extends keyof ExamMetadata>(key: K, value: ExamMetadata[K]) => {
     onUpdatePaper({
@@ -108,9 +115,11 @@ export function PaperBuilderView({
   };
 
   const patchSections = (sections: PaperSection[]) => {
+    const nextTotal = getPaperTotalMarks(sections);
     onUpdatePaper({
       ...paper,
       sections,
+      metadata: isAutoFullMarks ? { ...paper.metadata, fullMarks: nextTotal } : paper.metadata,
       updatedAt: new Date().toISOString(),
     });
   };
@@ -302,7 +311,7 @@ export function PaperBuilderView({
             ) : marksDiff !== 0 && totalQuestions > 0 ? (
               <AlertTriangle size={13} />
             ) : null}
-            Marks: {totalQuestionMarks} / {paper.metadata.fullMarks}
+            Marks: {formatMarksValue(totalQuestionMarks)} / {formatMarksValue(effectiveFullMarks)}
           </span>
 
           <button
@@ -474,16 +483,75 @@ export function PaperBuilderView({
                   </div>
                   <div className="form-grid-2">
                     <div className="field">
-                      <label className="field-label" htmlFor="pb-marks">Full Marks</label>
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        <input
-                          id="pb-marks"
-                          type="number"
-                          className="input"
-                          value={paper.metadata.fullMarks}
-                          onChange={(e) => patchMeta('fullMarks', parseFloat(e.target.value) || 0)}
-                        />
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <label className="field-label" htmlFor="pb-marks" style={{ marginBottom: 0 }}>
+                          Full Marks
+                        </label>
+                        <label
+                          htmlFor="pb-auto-marks-toggle"
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            fontSize: 12,
+                            fontWeight: 600,
+                            color: isAutoFullMarks ? 'var(--accent)' : 'var(--ink-secondary)',
+                            cursor: 'pointer',
+                            userSelect: 'none',
+                          }}
+                        >
+                          <input
+                            id="pb-auto-marks-toggle"
+                            type="checkbox"
+                            checked={isAutoFullMarks}
+                            onChange={(e) => {
+                              const nextAuto = e.target.checked;
+                              onUpdatePaper({
+                                ...paper,
+                                metadata: {
+                                  ...paper.metadata,
+                                  autoFullMarks: nextAuto,
+                                  // Seed manual input with the current sum when switching off Auto
+                                  fullMarks: nextAuto ? totalQuestionMarks : (totalQuestionMarks || paper.metadata.fullMarks),
+                                },
+                                updatedAt: new Date().toISOString(),
+                              });
+                            }}
+                            style={{ accentColor: 'var(--accent)', cursor: 'pointer' }}
+                          />
+                          Auto
+                        </label>
                       </div>
+                      <input
+                        id="pb-marks"
+                        type="number"
+                        step="0.5"
+                        min="0"
+                        className="input"
+                        readOnly={isAutoFullMarks}
+                        disabled={isAutoFullMarks}
+                        style={
+                          isAutoFullMarks
+                            ? { background: 'var(--bg-subtle)', color: 'var(--ink-primary)', fontWeight: 600, cursor: 'default' }
+                            : undefined
+                        }
+                        value={isAutoFullMarks ? formatMarksValue(totalQuestionMarks) : paper.metadata.fullMarks}
+                        onChange={(e) => patchMeta('fullMarks', parseFloat(e.target.value) || 0)}
+                      />
+                      {isAutoFullMarks ? (
+                        <span style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>
+                          Auto-calculated from sections
+                        </span>
+                      ) : totalQuestionMarks > 0 && marksDiff !== 0 ? (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ alignSelf: 'flex-start', padding: '2px 0', height: 'auto', fontSize: 11.5, color: 'var(--accent)', marginTop: 2 }}
+                          onClick={() => patchMeta('fullMarks', totalQuestionMarks)}
+                        >
+                          Match section sum ({formatMarksValue(totalQuestionMarks)})
+                        </button>
+                      ) : null}
                     </div>
                     <div className="field">
                       <label className="field-label" htmlFor="pb-code">Paper Code</label>
@@ -507,16 +575,6 @@ export function PaperBuilderView({
                       onChange={(e) => patchMeta('customRightNote', e.target.value)}
                     />
                   </div>
-
-                  {totalQuestionMarks > 0 && marksDiff !== 0 && (
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => patchMeta('fullMarks', totalQuestionMarks)}
-                    >
-                      Sync Full Marks to sum ({totalQuestionMarks})
-                    </button>
-                  )}
 
                   <div className="form-grid-2">
                     <div className="field">

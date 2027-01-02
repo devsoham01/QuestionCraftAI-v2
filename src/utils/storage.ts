@@ -149,7 +149,8 @@ export function defaultMetadata(): ExamMetadata {
     subject: 'Science / Computer Applications',
     customRightNote: '',
     duration: '2 Hours 30 Minutes',
-    fullMarks: 50,
+    fullMarks: 0,
+    autoFullMarks: true,
     examDate: '',
     paperCode: 'QC-101',
     footerLeft: 'Read all instructions carefully before writing.',
@@ -202,7 +203,13 @@ export function loadPapers(): QuestionPaper[] {
   if (existing.length === 0) {
     return [createBlankPaper('Semester I Examination Paper')];
   }
-  return existing.slice(0, MAX_SAVED_PAPERS);
+  return existing.slice(0, MAX_SAVED_PAPERS).map((p) => ({
+    ...p,
+    metadata: {
+      ...p.metadata,
+      autoFullMarks: p.metadata.autoFullMarks ?? true,
+    },
+  }));
 }
 
 export function savePapers(papers: QuestionPaper[]): void {

@@ -141,6 +141,8 @@ export interface ExamMetadata {
   customRightNote?: string;
   duration: string;
   fullMarks: number;
+  /** When true (default), Full Marks auto-calculates from the sum of all section/question marks */
+  autoFullMarks?: boolean;
   examDate: string;
   paperCode: string;
   footerLeft: string;

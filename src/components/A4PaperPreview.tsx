@@ -1,6 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ExamMetadata, PaperQuestion, PaperSection, QuestionPaper } from '../types';
-import { formatNumberForScript, formatOptionBadge, getMarksTotal } from '../utils/textHelpers';
+import {
+  formatMarksValue,
+  formatNumberForScript,
+  formatOptionBadge,
+  getMarksTotal,
+  getPaperTotalMarks,
+} from '../utils/textHelpers';
 import { QuestionStem } from './QuestionStem';
 
 interface A4PaperPreviewProps {
@@ -30,8 +36,7 @@ function chooseMcqGridClass(question: PaperQuestion, pref: ExamMetadata['mcqLayo
 }
 
 function formatMarks(marks: number, script: 'latin' | 'bengali'): string {
-  const rounded = Number.isInteger(marks) ? String(marks) : marks.toFixed(1);
-  return `[${script === 'bengali' ? formatNumberForScript(Number(rounded), 'bengali') : rounded}]`;
+  return `[${formatMarksValue(marks, script)}]`;
 }
 
 function BlockRenderer({
@@ -46,6 +51,11 @@ function BlockRenderer({
   const { metadata, instructions } = paper;
 
   if (block.kind === 'header') {
+    const calculatedTotal = getPaperTotalMarks(paper.sections);
+    const effectiveFullMarks =
+      metadata.autoFullMarks !== false ? calculatedTotal : metadata.fullMarks;
+    const formattedFullMarks = formatMarksValue(effectiveFullMarks, metadata.numeralScript);
+
     if (mode === 'answer_sheet') {
       return (
         <div>
@@ -78,6 +88,19 @@ function BlockRenderer({
                 <td>
                   <span className="paper-meta-label">Date: </span>
                   {metadata.examDate || '____________'}
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <span className="paper-meta-label">Time: </span>
+                  {metadata.duration || '—'}
+                </td>
+                <td>
+                  <span className="paper-meta-label">Full Marks: </span>
+                  {formattedFullMarks}
+                </td>
+                <td className="paper-meta-custom-cell">
+                  {metadata.customRightNote?.trim() ? metadata.customRightNote : ''}
                 </td>
               </tr>
             </tbody>
@@ -125,9 +148,7 @@ function BlockRenderer({
               </td>
               <td>
                 <span className="paper-meta-label">Full Marks: </span>
-                {metadata.numeralScript === 'bengali'
-                  ? formatNumberForScript(metadata.fullMarks, 'bengali')
-                  : metadata.fullMarks}
+                {formattedFullMarks}
               </td>
               <td className="paper-meta-custom-cell">
                 {metadata.customRightNote?.trim() ? metadata.customRightNote : ''}
@@ -153,10 +174,7 @@ function BlockRenderer({
   }
 
   if (block.kind === 'section') {
-    const marksLabel =
-      metadata.numeralScript === 'bengali'
-        ? formatNumberForScript(block.sectionMarks, 'bengali')
-        : block.sectionMarks;
+    const marksLabel = formatMarksValue(block.sectionMarks, metadata.numeralScript);
     return (
       <div className="paper-section-heading">
         <div>

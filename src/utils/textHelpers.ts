@@ -19,6 +19,19 @@ export function formatNumberForScript(n: number, script: 'latin' | 'bengali'): s
   return script === 'bengali' ? latinToBengaliDigits(n) : String(n);
 }
 
+/** Rounds marks to 2 decimal places to avoid float artifacts (e.g., 4.5 + 0.1 + 0.2) */
+export function roundMarks(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.round(value * 100) / 100;
+}
+
+/** Formats marks cleanly (preserves decimals like 10.5, strips trailing .0 for whole numbers) */
+export function formatMarksValue(value: number, script: 'latin' | 'bengali' = 'latin'): string {
+  const rounded = roundMarks(value);
+  const str = String(rounded);
+  return script === 'bengali' ? latinToBengaliDigits(str) : str;
+}
+
 export function formatOptionBadge(label: string): string {
   const clean = label.trim().replace(/^\(|\)$|[.)।:]+$/g, '');
   return `(${clean})`;
@@ -929,5 +942,11 @@ export function escapeCsvCell(value: string): string {
 }
 
 export function getMarksTotal(questions: Array<{ marks: number }>): number {
-  return questions.reduce((sum, q) => sum + (Number.isFinite(q.marks) ? q.marks : 0), 0);
+  return roundMarks(
+    questions.reduce((sum, q) => sum + (Number.isFinite(q.marks) ? q.marks : 0), 0)
+  );
+}
+
+export function getPaperTotalMarks(sections: Array<{ questions: Array<{ marks: number }> }>): number {
+  return roundMarks(sections.reduce((sum, s) => sum + getMarksTotal(s.questions), 0));
 }

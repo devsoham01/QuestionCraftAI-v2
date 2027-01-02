@@ -12,7 +12,7 @@ import { QUESTION_TYPE_LABELS } from '../types';
 import { SAMPLE_DOCUMENTS } from '../utils/sampleData';
 import type { SampleDocumentAsset } from '../utils/sampleData';
 import { MAX_OCR_HISTORY } from '../utils/storage';
-import { formatRelativeDate, getMarksTotal } from '../utils/textHelpers';
+import { formatMarksValue, formatRelativeDate, getPaperTotalMarks } from '../utils/textHelpers';
 
 interface DashboardViewProps {
   questions: Question[];
@@ -206,13 +206,14 @@ export function DashboardView({
               <div className="recent-list">
                 {papers.slice(0, 4).map((p) => {
                   const totalQ = p.sections.reduce((acc, s) => acc + s.questions.length, 0);
-                  const totalMarks = p.sections.reduce((acc, s) => acc + getMarksTotal(s.questions), 0);
+                  const totalMarks = getPaperTotalMarks(p.sections);
+                  const effectiveFullMarks = p.metadata.autoFullMarks !== false ? totalMarks : p.metadata.fullMarks;
                   return (
                     <div key={p.id} className="recent-item">
                       <div>
                         <div className="recent-item-title">{p.metadata.examName || p.title}</div>
                         <div className="recent-item-meta">
-                          {p.metadata.subject || 'Untitled subject'} · {totalQ} questions · {totalMarks}/{p.metadata.fullMarks} marks
+                          {p.metadata.subject || 'Untitled subject'} · {totalQ} questions · {formatMarksValue(totalMarks)}/{formatMarksValue(effectiveFullMarks)} marks
                         </div>
                       </div>
                       <button
