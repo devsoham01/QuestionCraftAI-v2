@@ -8,6 +8,9 @@ const STORAGE_KEYS = {
   activePaperId: 'questioncraft_active_paper_v1',
 };
 
+export const MAX_OCR_HISTORY = 5;
+const MAX_THUMB_DATA_URL_LEN = 150_000;
+
 function readJSON<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
@@ -28,32 +31,71 @@ function writeJSON<T>(key: string, value: T): boolean {
   }
 }
 
+function sanitizeOCRDocForStorage(doc: OCRDocument): OCRDocument {
+  // Never store large raw image blobs in localStorage history; keep only lightweight JPEG thumbnails
+  const thumb = doc.previewImageDataUrl;
+  const keepThumb =
+    typeof thumb === 'string' &&
+    thumb.startsWith('data:image/jpeg') &&
+    thumb.length <= MAX_THUMB_DATA_URL_LEN;
+  if (thumb && !keepThumb) {
+    return { ...doc, previewImageDataUrl: undefined };
+  }
+  return doc;
+}
+
+function trimOldestOCRHistoryForQuota(): boolean {
+  const existing = readJSON<OCRDocument[]>(STORAGE_KEYS.ocrDocs, []);
+  if (existing.length === 0) return false;
+  // First strip thumbnails, then drop oldest entries from the tail
+  const noThumbs = existing.map((d) => ({ ...d, previewImageDataUrl: undefined }));
+  if (noThumbs.some((d, i) => d.previewImageDataUrl !== existing[i].previewImageDataUrl)) {
+    if (writeJSON(STORAGE_KEYS.ocrDocs, noThumbs.slice(0, Math.max(0, existing.length - 1)))) {
+      return true;
+    }
+  }
+  return writeJSON(STORAGE_KEYS.ocrDocs, existing.slice(0, Math.max(0, existing.length - 1)));
+}
+
+function writeWithOCRQuotaRetry<T>(key: string, value: T): boolean {
+  if (writeJSON(key, value)) return true;
+  for (let attempt = 0; attempt < MAX_OCR_HISTORY; attempt++) {
+    if (!trimOldestOCRHistoryForQuota()) break;
+    if (writeJSON(key, value)) return true;
+  }
+  return false;
+}
+
 export function loadQuestions(): Question[] {
   return readJSON<Question[]>(STORAGE_KEYS.questions, []);
 }
 
 export function saveQuestions(questions: Question[]): void {
-  writeJSON(STORAGE_KEYS.questions, questions);
+  writeWithOCRQuotaRetry(STORAGE_KEYS.questions, questions);
 }
 
 export function loadOCRDocuments(): OCRDocument[] {
-  return readJSON<OCRDocument[]>(STORAGE_KEYS.ocrDocs, []);
+  const loaded = readJSON<OCRDocument[]>(STORAGE_KEYS.ocrDocs, []);
+  return Array.isArray(loaded)
+    ? loaded.slice(0, MAX_OCR_HISTORY).map(sanitizeOCRDocForStorage)
+    : [];
 }
 
 export function saveOCRDocuments(docs: OCRDocument[]): void {
-  // Store up to 30 most recent OCR documents to keep localStorage fast
-  const capped = docs.slice(0, 30);
+  // Keep strictly the 5 most recent OCR extractions and strip any large raw image blobs
+  const capped = docs.slice(0, MAX_OCR_HISTORY).map(sanitizeOCRDocForStorage);
   if (writeJSON(STORAGE_KEYS.ocrDocs, capped)) return;
 
-  // Quota fallback 1: keep compressed preview images only on the 6 most recent entries
-  const trimmedOlder = capped.map((d, idx) =>
-    idx < 6 ? d : { ...d, previewImageDataUrl: undefined }
-  );
-  if (writeJSON(STORAGE_KEYS.ocrDocs, trimmedOlder)) return;
+  // Quota fallback 1: progressively drop older entries from the tail while keeping thumbnails on newest
+  for (let count = capped.length - 1; count >= 1; count--) {
+    if (writeJSON(STORAGE_KEYS.ocrDocs, capped.slice(0, count))) return;
+  }
 
-  // Quota fallback 2: drop all thumbnails so extracted text & questions always save
+  // Quota fallback 2: drop thumbnails so extracted text & questions still save safely
   const textOnly = capped.map((d) => ({ ...d, previewImageDataUrl: undefined }));
-  writeJSON(STORAGE_KEYS.ocrDocs, textOnly);
+  for (let count = textOnly.length; count >= 0; count--) {
+    if (writeJSON(STORAGE_KEYS.ocrDocs, textOnly.slice(0, count))) return;
+  }
 }
 
 /**
@@ -163,7 +205,7 @@ export function loadPapers(): QuestionPaper[] {
 }
 
 export function savePapers(papers: QuestionPaper[]): void {
-  writeJSON(STORAGE_KEYS.papers, papers);
+  writeWithOCRQuotaRetry(STORAGE_KEYS.papers, papers);
 }
 
 export function loadActivePaperId(): string | null {

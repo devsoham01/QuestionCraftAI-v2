@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Info, AlertCircle } from 'lucide-react';
 import type { AppRoute, OCRDocument, Question, QuestionPaper } from './types';
 import {
+  MAX_OCR_HISTORY,
   createBlankPaper,
   loadActivePaperId,
   loadOCRDocuments,
@@ -66,7 +67,7 @@ export function App() {
   const handleSaveOCRDocument = useCallback((doc: OCRDocument) => {
     setOcrDocs((prev) => {
       const rest = prev.filter((d) => d.id !== doc.id);
-      return [doc, ...rest];
+      return [doc, ...rest].slice(0, MAX_OCR_HISTORY);
     });
   }, []);
 

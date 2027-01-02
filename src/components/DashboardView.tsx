@@ -11,6 +11,7 @@ import type { AppRoute, OCRDocument, Question, QuestionPaper } from '../types';
 import { QUESTION_TYPE_LABELS } from '../types';
 import { SAMPLE_DOCUMENTS } from '../utils/sampleData';
 import type { SampleDocumentAsset } from '../utils/sampleData';
+import { MAX_OCR_HISTORY } from '../utils/storage';
 import { formatRelativeDate, getMarksTotal } from '../utils/textHelpers';
 
 interface DashboardViewProps {
@@ -256,7 +257,7 @@ export function DashboardView({
                   </div>
                 </div>
                 <div className="recent-list">
-                  {ocrDocs.slice(0, 4).map((doc) => (
+                  {ocrDocs.slice(0, MAX_OCR_HISTORY).map((doc) => (
                     <button
                       key={doc.id}
                       type="button"
