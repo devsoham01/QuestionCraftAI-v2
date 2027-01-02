@@ -136,7 +136,9 @@ export interface ExamMetadata {
   examName: string;
   className: string;
   subject: string;
-  semester: string;
+  /** @deprecated Legacy field kept optional for backward compatibility with saved papers */
+  semester?: string;
+  customRightNote?: string;
   duration: string;
   fullMarks: number;
   examDate: string;

@@ -415,15 +415,6 @@ export function PaperBuilderView({
                   </div>
                   <div className="form-grid-2">
                     <div className="field">
-                      <label className="field-label" htmlFor="pb-sem">Semester / Term</label>
-                      <input
-                        id="pb-sem"
-                        className="input"
-                        value={paper.metadata.semester}
-                        onChange={(e) => patchMeta('semester', e.target.value)}
-                      />
-                    </div>
-                    <div className="field">
                       <label className="field-label" htmlFor="pb-duration">Examination Duration</label>
                       <input
                         id="pb-duration"
@@ -433,8 +424,18 @@ export function PaperBuilderView({
                         onChange={(e) => patchMeta('duration', e.target.value)}
                       />
                     </div>
+                    <div className="field">
+                      <label className="field-label" htmlFor="pb-date">Date (Top-Right Cell)</label>
+                      <input
+                        id="pb-date"
+                        className="input"
+                        placeholder="Optional"
+                        value={paper.metadata.examDate}
+                        onChange={(e) => patchMeta('examDate', e.target.value)}
+                      />
+                    </div>
                   </div>
-                  <div className="form-grid-3">
+                  <div className="form-grid-2">
                     <div className="field">
                       <label className="field-label" htmlFor="pb-marks">Full Marks</label>
                       <div style={{ display: 'flex', gap: 6 }}>
@@ -448,16 +449,6 @@ export function PaperBuilderView({
                       </div>
                     </div>
                     <div className="field">
-                      <label className="field-label" htmlFor="pb-date">Exam Date</label>
-                      <input
-                        id="pb-date"
-                        className="input"
-                        placeholder="Optional"
-                        value={paper.metadata.examDate}
-                        onChange={(e) => patchMeta('examDate', e.target.value)}
-                      />
-                    </div>
-                    <div className="field">
                       <label className="field-label" htmlFor="pb-code">Paper Code</label>
                       <input
                         id="pb-code"
@@ -466,6 +457,18 @@ export function PaperBuilderView({
                         onChange={(e) => patchMeta('paperCode', e.target.value)}
                       />
                     </div>
+                  </div>
+                  <div className="field">
+                    <label className="field-label" htmlFor="pb-custom-right">
+                      Bottom-Right Cell (No Label Prefix)
+                    </label>
+                    <input
+                      id="pb-custom-right"
+                      className="input"
+                      placeholder="Custom Note / Teacher or Guardian Signature (Optional)"
+                      value={paper.metadata.customRightNote ?? ''}
+                      onChange={(e) => patchMeta('customRightNote', e.target.value)}
+                    />
                   </div>
 
                   {totalQuestionMarks > 0 && marksDiff !== 0 && (

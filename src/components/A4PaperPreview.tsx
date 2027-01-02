@@ -53,6 +53,11 @@ function BlockRenderer({
         </div>
 
         <table className="paper-meta-grid">
+          <colgroup>
+            <col className="paper-meta-col-left" />
+            <col className="paper-meta-col-mid" />
+            <col className="paper-meta-col-right" />
+          </colgroup>
           <tbody>
             <tr>
               <td>
@@ -64,8 +69,8 @@ function BlockRenderer({
                 {metadata.subject || '—'}
               </td>
               <td>
-                <span className="paper-meta-label">Semester: </span>
-                {metadata.semester || '—'}
+                <span className="paper-meta-label">Date: </span>
+                {metadata.examDate || '____________'}
               </td>
             </tr>
             <tr>
@@ -79,9 +84,8 @@ function BlockRenderer({
                   ? formatNumberForScript(metadata.fullMarks, 'bengali')
                   : metadata.fullMarks}
               </td>
-              <td>
-                <span className="paper-meta-label">Date: </span>
-                {metadata.examDate || '____________'}
+              <td className="paper-meta-custom-cell">
+                {metadata.customRightNote?.trim() ? metadata.customRightNote : ''}
               </td>
             </tr>
           </tbody>

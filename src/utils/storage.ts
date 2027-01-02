@@ -146,7 +146,7 @@ export function defaultMetadata(): ExamMetadata {
     examName: 'First Semester Examination — 2026',
     className: 'Class X',
     subject: 'Science / Computer Applications',
-    semester: 'Semester I',
+    customRightNote: '',
     duration: '2 Hours 30 Minutes',
     fullMarks: 50,
     examDate: '',

@@ -163,16 +163,35 @@
 /* Exam Metadata Grid */
 .paper-meta-grid {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   margin-top: 3.2mm;
   margin-bottom: 3.5mm;
   font-size: 9.5pt;
 }
 
+.paper-meta-grid col.paper-meta-col-left {
+  width: 30%;
+}
+
+.paper-meta-grid col.paper-meta-col-mid {
+  width: 27%;
+}
+
+.paper-meta-grid col.paper-meta-col-right {
+  width: 43%;
+}
+
 .paper-meta-grid td {
   padding: 1.4mm 2.2mm;
   border: 0.6pt solid #6a7278;
   vertical-align: middle;
+  overflow-wrap: break-word;
+}
+
+.paper-meta-custom-cell {
+  min-height: 6mm;
+  white-space: pre-wrap;
 }
 
 .paper-meta-label {
