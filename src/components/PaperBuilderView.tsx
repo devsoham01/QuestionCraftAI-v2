@@ -34,11 +34,13 @@ import { INSTRUCTION_PRESETS } from '../utils/sampleData';
 import { createBlankPaper } from '../utils/storage';
 import {
   createId,
+  formatDateInputValue,
   formatMarksValue,
   formatNumberForScript,
   formatOptionBadge,
   getMarksTotal,
   getPaperTotalMarks,
+  normalizeDateInputOnBlur,
   roundMarks,
 } from '../utils/textHelpers';
 import { A4PaperPreview } from './A4PaperPreview';
@@ -474,10 +476,37 @@ export function PaperBuilderView({
                       <label className="field-label" htmlFor="pb-date">Date (Top-Right Cell)</label>
                       <input
                         id="pb-date"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="off"
                         className="input"
-                        placeholder="Optional"
+                        placeholder="DD/MM/YYYY (e.g. 03/10/2027)"
                         value={paper.metadata.examDate}
-                        onChange={(e) => patchMeta('examDate', e.target.value)}
+                        onChange={(e) => patchMeta('examDate', formatDateInputValue(e.target.value))}
+                        onBlur={(e) => {
+                          const normalized = normalizeDateInputOnBlur(e.target.value);
+                          if (normalized !== paper.metadata.examDate) {
+                            patchMeta('examDate', normalized);
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key !== 'Backspace') return;
+                          const el = e.currentTarget;
+                          const start = el.selectionStart;
+                          const end = el.selectionEnd;
+                          if (start === null || end === null || start !== end || start <= 1) return;
+                          // If cursor sits right after a slash, remove the digit before that slash cleanly
+                          if (el.value[start - 1] === '/') {
+                            e.preventDefault();
+                            const stripped = el.value.slice(0, start - 2) + el.value.slice(start);
+                            const nextVal = formatDateInputValue(stripped);
+                            patchMeta('examDate', nextVal);
+                            const nextPos = Math.max(0, start - 2);
+                            requestAnimationFrame(() => {
+                              el.setSelectionRange(nextPos, nextPos);
+                            });
+                          }
+                        }}
                       />
                     </div>
                   </div>

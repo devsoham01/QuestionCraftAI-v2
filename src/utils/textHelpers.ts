@@ -32,6 +32,41 @@ export function formatMarksValue(value: number, script: 'latin' | 'bengali' = 'l
   return script === 'bengali' ? latinToBengaliDigits(str) : str;
 }
 
+/**
+ * Formats numeric-only date input dynamically into `DD/MM/YYYY` (max 8 digits).
+ * - Strips all non-numeric characters.
+ * - Auto-pads single-digit days starting with 4-9 (e.g. `4102027` -> `04/10/2027`).
+ * - Avoids trailing slashes so Backspace never gets stuck.
+ */
+export function formatDateInputValue(raw: string): string {
+  let digits = raw.replace(/\D/g, '');
+  if (!digits) return '';
+  if (Number(digits[0]) > 3) {
+    digits = `0${digits}`;
+  }
+  digits = digits.slice(0, 8);
+  if (digits.length <= 2) return digits;
+  if (digits.length <= 4) return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+  return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
+}
+
+/**
+ * Normalizes 7-digit shorthand dates on blur (e.g. `3102027` -> `03/10/2027`)
+ * when leading zero padding produces a valid day (01-09) and month (01-12).
+ */
+export function normalizeDateInputOnBlur(raw: string): string {
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length === 7) {
+    const padded = `0${digits}`;
+    const day = Number(padded.slice(0, 2));
+    const month = Number(padded.slice(2, 4));
+    if (day >= 1 && day <= 9 && month >= 1 && month <= 12) {
+      return `${padded.slice(0, 2)}/${padded.slice(2, 4)}/${padded.slice(4, 8)}`;
+    }
+  }
+  return formatDateInputValue(raw);
+}
+
 export function formatOptionBadge(label: string): string {
   const clean = label.trim().replace(/^\(|\)$|[.)।:]+$/g, '');
   return `(${clean})`;
