@@ -147,7 +147,7 @@ export async function exportA4PagesToPDF(
       .trim()
       .replace(/[^a-zA-Z0-9\u0980-\u09FF\-_ ]+/g, '')
       .replace(/\s+/g, '_')
-      .slice(0, 64) || 'question-paper';
+      .slice(0, 100) || 'question-paper';
 
   pdf.save(`${safeName}.pdf`);
 }

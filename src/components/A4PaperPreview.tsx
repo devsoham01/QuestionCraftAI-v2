@@ -5,6 +5,7 @@ import { QuestionStem } from './QuestionStem';
 
 interface A4PaperPreviewProps {
   paper: QuestionPaper;
+  mode?: 'question_paper' | 'answer_sheet';
   zoom?: number;
   exportContainerRef?: React.RefObject<HTMLDivElement | null>;
   onPageCountChange?: (count: number) => void;
@@ -14,6 +15,8 @@ type LayoutBlock =
   | { id: string; kind: 'header' }
   | { id: string; kind: 'section'; section: PaperSection; sectionMarks: number }
   | { id: string; kind: 'question'; question: PaperQuestion; displayNum: string }
+  | { id: string; kind: 'answer'; question: PaperQuestion; displayNum: string }
+  | { id: string; kind: 'general_notes'; notes: string }
   | { id: string; kind: 'end_marker' };
 
 function chooseMcqGridClass(question: PaperQuestion, pref: ExamMetadata['mcqLayout']): string {
@@ -34,13 +37,55 @@ function formatMarks(marks: number, script: 'latin' | 'bengali'): string {
 function BlockRenderer({
   block,
   paper,
+  mode,
 }: {
   block: LayoutBlock;
   paper: QuestionPaper;
+  mode: 'question_paper' | 'answer_sheet';
 }) {
   const { metadata, instructions } = paper;
 
   if (block.kind === 'header') {
+    if (mode === 'answer_sheet') {
+      return (
+        <div>
+          <div className="paper-letterhead">
+            {metadata.paperCode && <div className="paper-code-badge">Code: {metadata.paperCode}</div>}
+            <div className="paper-institution">{metadata.institutionName || 'Institution Name'}</div>
+            {metadata.institutionAddress && (
+              <div className="paper-address">{metadata.institutionAddress}</div>
+            )}
+            <div className="paper-exam-title">{metadata.examName || 'Examination Name'}</div>
+            <div className="answer-sheet-banner">ANSWER SHEET / ANSWER KEY</div>
+          </div>
+
+          <table className="paper-meta-grid">
+            <colgroup>
+              <col className="paper-meta-col-left" />
+              <col className="paper-meta-col-mid" />
+              <col className="paper-meta-col-right" />
+            </colgroup>
+            <tbody>
+              <tr>
+                <td>
+                  <span className="paper-meta-label">Class: </span>
+                  {metadata.className || '—'}
+                </td>
+                <td>
+                  <span className="paper-meta-label">Subject: </span>
+                  {metadata.subject || '—'}
+                </td>
+                <td>
+                  <span className="paper-meta-label">Date: </span>
+                  {metadata.examDate || '____________'}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      );
+    }
+
     return (
       <div>
         <div className="paper-letterhead">
@@ -116,7 +161,7 @@ function BlockRenderer({
       <div className="paper-section-heading">
         <div>
           <div className="paper-section-title">{block.section.title}</div>
-          {block.section.subtitle && (
+          {mode === 'question_paper' && block.section.subtitle && (
             <div className="paper-section-subtitle">{block.section.subtitle}</div>
           )}
         </div>
@@ -127,10 +172,43 @@ function BlockRenderer({
     );
   }
 
+  if (block.kind === 'answer') {
+    const q = block.question;
+    const correctOpts = q.type === 'mcq' ? q.options.filter((o) => o.isCorrect) : [];
+    const note = q.answerNote?.trim() ?? '';
+    const hasContent = correctOpts.length > 0 || note.length > 0;
+    return (
+      <div className="answer-sheet-row">
+        <div className="answer-sheet-num">{block.displayNum}.</div>
+        <div className="answer-sheet-body">
+          {correctOpts.length > 0 && (
+            <span className="answer-sheet-correct-opt">
+              {correctOpts.map((o) => `${formatOptionBadge(o.label)} ${o.text}`).join(', ')}
+            </span>
+          )}
+          {note ? (
+            <span className="answer-sheet-text">{note}</span>
+          ) : !hasContent ? (
+            <span className="answer-sheet-empty">— No answer recorded —</span>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+
+  if (block.kind === 'general_notes') {
+    return (
+      <div className="answer-sheet-general-notes">
+        <div className="answer-sheet-general-title">General Answer Notes:</div>
+        <div className="answer-sheet-text">{block.notes}</div>
+      </div>
+    );
+  }
+
   if (block.kind === 'end_marker') {
     return (
       <div className="paper-end-marker">
-        {metadata.endMarkerText || '— End of Question Paper —'}
+        {mode === 'answer_sheet' ? '— End of Answer Sheet —' : (metadata.endMarkerText || '— End of Question Paper —')}
       </div>
     );
   }
@@ -207,6 +285,7 @@ function BlockRenderer({
 
 export function A4PaperPreview({
   paper,
+  mode = 'question_paper',
   zoom = 0.82,
   exportContainerRef,
   onPageCountChange,
@@ -251,20 +330,29 @@ export function A4PaperPreview({
         continuousCounter += 1;
         sectionCounter += 1;
         const n = metadata.numberingMode === 'continuous' ? continuousCounter : sectionCounter;
+        const displayNum = q.customNumber || formatNumberForScript(n, metadata.numeralScript);
         list.push({
-          id: `q_${q.id}`,
-          kind: 'question',
+          id: `${mode === 'answer_sheet' ? 'ans' : 'q'}_${q.id}`,
+          kind: mode === 'answer_sheet' ? 'answer' : 'question',
           question: q,
-          displayNum: q.customNumber || formatNumberForScript(n, metadata.numeralScript),
+          displayNum,
         });
       }
     }
 
-    if (metadata.showEndMarker && nonEmptySections.length > 0) {
+    if (mode === 'answer_sheet' && paper.answerSheetNotes?.trim()) {
+      list.push({
+        id: '__general_notes__',
+        kind: 'general_notes',
+        notes: paper.answerSheetNotes.trim(),
+      });
+    }
+
+    if (metadata.showEndMarker && (nonEmptySections.length > 0 || (mode === 'answer_sheet' && paper.answerSheetNotes?.trim()))) {
       list.push({ id: '__end__', kind: 'end_marker' });
     }
     return list;
-  }, [paper.sections, metadata.numberingMode, metadata.numeralScript, metadata.showEndMarker]);
+  }, [paper.sections, paper.answerSheetNotes, mode, metadata.numberingMode, metadata.numeralScript, metadata.showEndMarker]);
 
   const [pages, setPages] = useState<LayoutBlock[][]>(() => [blocks]);
 
@@ -321,7 +409,11 @@ export function A4PaperPreview({
       // (less than heading + ~120px) AND the first question actually fits on a fresh page.
       // Never kick a whole section off Page 1 when Page 1 still has plenty of room!
       let forceNewPage = false;
-      if (block.kind === 'section' && i + 1 < blocks.length && blocks[i + 1].kind === 'question') {
+      if (
+        block.kind === 'section' &&
+        i + 1 < blocks.length &&
+        (blocks[i + 1].kind === 'question' || blocks[i + 1].kind === 'answer')
+      ) {
         const nextQH = heights[i + 1] ?? 0;
         const headingPlusNext = h + nextQH;
         const nextFitsOnFreshPage = headingPlusNext <= nextPageMax;
@@ -356,10 +448,11 @@ export function A4PaperPreview({
 
     setPages(packed);
     onPageCountChange?.(packed.length);
-  }, [blocks, marginClass, fontClass, fontVersion, metadata.showRunningHeader, metadata.showPageNumbers, paper, onPageCountChange]);
+  }, [blocks, marginClass, fontClass, fontVersion, metadata.showRunningHeader, metadata.showPageNumbers, paper, mode, onPageCountChange]);
 
   const totalPages = pages.length;
   const hasAnyQuestions = paper.sections.some((s) => s.questions.length > 0);
+  const hasAnyContent = hasAnyQuestions || (mode === 'answer_sheet' && Boolean(paper.answerSheetNotes?.trim()));
 
   return (
     <>
@@ -370,13 +463,13 @@ export function A4PaperPreview({
           className={`a4-page ${marginClass} ${fontClass}`}
         >
           <div data-measure-running-header="true" className="a4-running-header">
-            <span>{metadata.examName || 'Examination'}</span>
+            <span>{metadata.examName || 'Examination'}{mode === 'answer_sheet' ? ' — Answer Key' : ''}</span>
             <span>{metadata.subject || ''}</span>
           </div>
           <div className="a4-content">
             {blocks.map((block, idx) => (
               <div key={block.id} data-block-idx={idx} style={{ display: 'flow-root' }}>
-                <BlockRenderer block={block} paper={paper} />
+                <BlockRenderer block={block} paper={paper} mode={mode} />
               </div>
             ))}
           </div>
@@ -411,18 +504,23 @@ export function A4PaperPreview({
             >
               {!isFirst && metadata.showRunningHeader && (
                 <div className="a4-running-header">
-                  <span>{metadata.institutionName} — {metadata.examName}</span>
+                  <span>
+                    {metadata.institutionName} — {metadata.examName}
+                    {mode === 'answer_sheet' ? ' (Answer Sheet)' : ''}
+                  </span>
                   <span>{metadata.subject}</span>
                 </div>
               )}
 
               <div className="a4-content">
                 {pageBlocks.map((block) => (
-                  <BlockRenderer key={block.id} block={block} paper={paper} />
+                  <BlockRenderer key={block.id} block={block} paper={paper} mode={mode} />
                 ))}
-                {isFirst && !hasAnyQuestions && (
+                {isFirst && !hasAnyContent && (
                   <div className="paper-empty-hint no-print">
-                    Add questions to any section in the left editor to populate this examination paper.
+                    {mode === 'answer_sheet'
+                      ? 'Add questions and record answers in the left panel to populate this Answer Sheet.'
+                      : 'Add questions to any section in the left editor to populate this examination paper.'}
                   </div>
                 )}
               </div>

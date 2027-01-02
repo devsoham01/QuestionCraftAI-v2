@@ -428,6 +428,82 @@
   padding-top: 2mm;
 }
 
+/* Dedicated A4 Answer Sheet / Answer Key */
+.answer-sheet-banner {
+  display: inline-block;
+  margin-top: 2.5mm;
+  padding: 1.4mm 5mm;
+  border: 1pt solid #1a2126;
+  background: #f0f4f5;
+  color: #102026;
+  font-size: 10.5pt;
+  font-weight: 700;
+  letter-spacing: normal;
+  text-transform: uppercase;
+}
+
+.answer-sheet-row {
+  display: grid;
+  grid-template-columns: 9mm 1fr;
+  gap: 2mm;
+  padding: 2.2mm 0;
+  border-bottom: 0.5pt dashed #c6ccd1;
+  align-items: baseline;
+  break-inside: avoid;
+}
+
+.answer-sheet-row:last-child {
+  border-bottom: 0;
+}
+
+.answer-sheet-num {
+  font-weight: 700;
+  font-size: 9.8pt;
+  color: #111417;
+}
+
+.answer-sheet-body {
+  min-width: 0;
+  font-size: 9.8pt;
+  line-height: 1.48;
+  color: #15191d;
+}
+
+.answer-sheet-correct-opt {
+  display: inline-block;
+  font-weight: 700;
+  color: #144d35;
+  margin-right: 2mm;
+}
+
+.answer-sheet-text {
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.answer-sheet-empty {
+  color: #828b92;
+  font-style: italic;
+  font-size: 9pt;
+}
+
+.answer-sheet-general-notes {
+  margin-top: 5mm;
+  padding: 3mm 4mm;
+  border: 0.75pt solid #8b9298;
+  background: #fafafa;
+  font-size: 9.5pt;
+  line-height: 1.48;
+  break-inside: avoid;
+}
+
+.answer-sheet-general-title {
+  font-weight: 700;
+  text-decoration: underline;
+  margin-bottom: 1.5mm;
+  font-size: 9.6pt;
+}
+
 /* Print Rules — Exact 1:1 Vector A4 Output */
 @page {
   size: A4 portrait;

@@ -448,10 +448,12 @@ export function QuestionEditorModal({
 
           <div className="field">
             <label className="field-label" htmlFor="qe-note">Answer Key / Teacher Note (not printed on paper)</label>
-            <input
+            <textarea
               id="qe-note"
-              className="input"
-              placeholder="Optional reference answer or marking hint"
+              className="textarea"
+              rows={2}
+              style={{ fontFamily: 'var(--font-sans-bn)', lineHeight: 1.45 }}
+              placeholder="Optional reference answer or marking hint (shown on the Answer Sheet tab)"
               value={answerNote}
               onChange={(e) => setAnswerNote(e.target.value)}
             />

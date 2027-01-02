@@ -3,6 +3,7 @@ import { CheckCircle2, Info, AlertCircle } from 'lucide-react';
 import type { AppRoute, OCRDocument, Question, QuestionPaper } from './types';
 import {
   MAX_OCR_HISTORY,
+  MAX_SAVED_PAPERS,
   createBlankPaper,
   loadActivePaperId,
   loadOCRDocuments,
@@ -136,6 +137,7 @@ export function App() {
               subQuestions: q.subQuestions.map((s) => ({ ...s, id: createId('sub') })),
               matchPairs: q.matchPairs.map((p) => ({ ...p, id: createId('pair') })),
               marks: q.marks,
+              answerNote: q.answerNote,
             });
           }
 
@@ -164,11 +166,15 @@ export function App() {
   const handleCreatePaper = useCallback(
     (newPaper?: QuestionPaper) => {
       const created = newPaper ?? createBlankPaper('New Examination Paper');
-      setPapers((prev) => [created, ...prev]);
+      const droppedOldest = papers.length >= MAX_SAVED_PAPERS;
+      setPapers((prev) => [created, ...prev].slice(0, MAX_SAVED_PAPERS));
       setActivePaperId(created.id);
       setRoute('builder');
+      if (droppedOldest) {
+        notify(`Created paper. Oldest paper removed to keep max ${MAX_SAVED_PAPERS} saved papers.`, 'info');
+      }
     },
-    []
+    [papers.length, notify]
   );
 
   const handleDeletePaper = useCallback(

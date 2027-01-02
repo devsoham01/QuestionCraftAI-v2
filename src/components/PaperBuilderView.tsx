@@ -9,6 +9,7 @@ import {
   Download,
   Eye,
   FileText,
+  KeyRound,
   Layers,
   ListChecks,
   Loader2,
@@ -31,7 +32,7 @@ import { QUESTION_TYPE_LABELS } from '../types';
 import { exportA4PagesToPDF } from '../utils/pdfExport';
 import { INSTRUCTION_PRESETS } from '../utils/sampleData';
 import { createBlankPaper } from '../utils/storage';
-import { createId, formatOptionBadge, getMarksTotal } from '../utils/textHelpers';
+import { createId, formatNumberForScript, formatOptionBadge, getMarksTotal } from '../utils/textHelpers';
 import { A4PaperPreview } from './A4PaperPreview';
 import { BankPickerModal } from './BankPickerModal';
 import { QuestionEditorModal } from './QuestionEditorModal';
@@ -48,7 +49,7 @@ interface PaperBuilderViewProps {
   notify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }
 
-type BuilderTab = 'details' | 'instructions' | 'sections' | 'layout';
+type BuilderTab = 'details' | 'instructions' | 'sections' | 'layout' | 'answers';
 
 function toPaperQuestion(q: Question): PaperQuestion {
   return {
@@ -61,6 +62,7 @@ function toPaperQuestion(q: Question): PaperQuestion {
     subQuestions: q.subQuestions.map((s) => ({ ...s, id: createId('sub') })),
     matchPairs: q.matchPairs.map((p) => ({ ...p, id: createId('pair') })),
     marks: q.marks,
+    answerNote: q.answerNote,
   };
 }
 
@@ -171,14 +173,21 @@ export function PaperBuilderView({
 
   const handleExportPDF = async () => {
     if (!exportContainerRef.current || isExporting) return;
+    const isAnswerSheet = tab === 'answers';
     setIsExporting(true);
     setExportStatus('Preparing fonts…');
     try {
+      const baseName = `${paper.metadata.subject || 'QuestionPaper'}-${paper.metadata.examName || 'Exam'}`;
       await exportA4PagesToPDF(exportContainerRef.current, {
-        fileName: `${paper.metadata.subject || 'QuestionPaper'}-${paper.metadata.examName || 'Exam'}`,
+        fileName: isAnswerSheet ? `${baseName}-Answer_Sheet` : baseName,
         onProgress: (cur, total) => setExportStatus(`Rendering page ${cur}/${total}…`),
       });
-      notify('PDF exported successfully with A4 pagination.', 'success');
+      notify(
+        isAnswerSheet
+          ? 'Answer Sheet PDF exported successfully with A4 pagination.'
+          : 'PDF exported successfully with A4 pagination.',
+        'success'
+      );
     } catch (err) {
       notify(err instanceof Error ? err.message : 'PDF export failed.', 'error');
     } finally {
@@ -206,7 +215,6 @@ export function PaperBuilderView({
       updatedAt: now,
     };
     onCreatePaper(copy);
-    notify('Duplicated question paper.', 'success');
   };
 
   const pickerSection = paper.sections.find((s) => s.id === pickerSectionId);
@@ -214,7 +222,7 @@ export function PaperBuilderView({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
       <header className="page-header no-print" style={{ paddingTop: 14, paddingBottom: 14 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
           <div>
             <h1 style={{ fontSize: 18 }}>Question Paper Builder</h1>
             <p className="page-header-subtitle" style={{ fontSize: 12.5 }}>
@@ -222,46 +230,63 @@ export function PaperBuilderView({
             </p>
           </div>
 
-          <select
-            aria-label="Select question paper"
-            className="select"
-            style={{ width: 220, height: 34, padding: '4px 10px', fontSize: 13 }}
-            value={paper.id}
-            onChange={(e) => onSelectPaper(e.target.value)}
-          >
-            {papers.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.metadata.examName || p.title}
-              </option>
-            ))}
-          </select>
+          <div style={{ display: 'flex', flexDirection: 'column' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <select
+                aria-label="Select question paper"
+                className="select"
+                style={{ width: 220, height: 34, padding: '4px 10px', fontSize: 13 }}
+                value={paper.id}
+                onChange={(e) => onSelectPaper(e.target.value)}
+              >
+                {papers.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.metadata.examName || p.title}
+                  </option>
+                ))}
+              </select>
 
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => onCreatePaper(createBlankPaper('New Examination Paper'))}
-            title="Create new paper"
-          >
-            <Plus size={14} /> New
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={handleDuplicatePaper}
-            title="Duplicate paper"
-          >
-            <Copy size={14} />
-          </button>
-          {papers.length > 1 && (
-            <button
-              type="button"
-              className="btn btn-ghost btn-icon"
-              title="Delete paper"
-              onClick={() => onDeletePaper(paper.id)}
+              <button
+                id="builder-new-paper-btn"
+                type="button"
+                className="btn btn-sm"
+                onClick={() => onCreatePaper(createBlankPaper('New Examination Paper'))}
+                title="Create new paper"
+              >
+                <Plus size={14} /> New
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={handleDuplicatePaper}
+                title="Duplicate paper"
+              >
+                <Copy size={14} />
+              </button>
+              {papers.length > 1 && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-icon"
+                  title="Delete paper"
+                  onClick={() => onDeletePaper(paper.id)}
+                >
+                  <Trash2 size={15} />
+                </button>
+              )}
+            </div>
+            <p
+              id="builder-max-papers-warning"
+              style={{
+                color: '#dc2626',
+                fontSize: 11,
+                fontWeight: 500,
+                marginTop: 4,
+                lineHeight: 1.3,
+              }}
             >
-              <Trash2 size={15} />
-            </button>
-          )}
+              Max 3 saved papers. Download older ones before creating a new one.
+            </p>
+          </div>
         </div>
 
         <div className="header-actions">
@@ -294,6 +319,7 @@ export function PaperBuilderView({
             type="button"
             className="btn"
             onClick={handlePrint}
+            title={tab === 'answers' ? 'Print Answer Sheet' : 'Print Question Paper'}
           >
             <Printer size={15} />
             Print
@@ -305,6 +331,7 @@ export function PaperBuilderView({
             className="btn btn-primary"
             disabled={isExporting}
             onClick={() => void handleExportPDF()}
+            title={tab === 'answers' ? 'Export Answer Sheet as PDF' : 'Export Question Paper as PDF'}
           >
             {isExporting ? (
               <>
@@ -360,6 +387,16 @@ export function PaperBuilderView({
                 onClick={() => setTab('layout')}
               >
                 <Settings2 size={14} /> Layout
+              </button>
+              <button
+                id="builder-tab-answers"
+                type="button"
+                role="tab"
+                aria-selected={tab === 'answers'}
+                className={`builder-tab ${tab === 'answers' ? 'active' : ''}`}
+                onClick={() => setTab('answers')}
+              >
+                <KeyRound size={14} /> Answer Sheet
               </button>
             </div>
 
@@ -736,6 +773,172 @@ export function PaperBuilderView({
                 </>
               )}
 
+              {tab === 'answers' && (() => {
+                const nonEmptySections = paper.sections.filter((s) => s.questions.length > 0);
+                const answeredCount = nonEmptySections.reduce(
+                  (sum, sec) =>
+                    sum +
+                    sec.questions.filter(
+                      (q) =>
+                        Boolean(q.answerNote?.trim()) ||
+                        (q.type === 'mcq' && q.options.some((o) => o.isCorrect))
+                    ).length,
+                  0
+                );
+                let continuousCounter = 0;
+
+                return (
+                  <>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        padding: '10px 12px',
+                        borderRadius: 'var(--radius-sm)',
+                        background: 'var(--accent-soft)',
+                        border: '1px solid var(--accent-border)',
+                        fontSize: 12.5,
+                        color: 'var(--ink-primary)',
+                      }}
+                    >
+                      <span>
+                        <strong>Teacher Answer Key</strong> — never printed on the student Question Paper.
+                      </span>
+                      <span className="badge badge-accent">
+                        {answeredCount} / {totalQuestions} recorded
+                      </span>
+                    </div>
+
+                    {nonEmptySections.length === 0 ? (
+                      <div className="empty-state" style={{ padding: '24px 12px' }}>
+                        <h3>No questions added yet</h3>
+                        <p>Add questions under Sections &amp; Questions to record their answer key here.</p>
+                      </div>
+                    ) : (
+                      nonEmptySections.map((section) => {
+                        let sectionCounter = 0;
+                        return (
+                          <div key={section.id} className="section-card">
+                            <div className="section-card-header">
+                              <strong style={{ fontSize: 13.5 }}>{section.title}</strong>
+                              <span className="badge">
+                                {section.questions.length} {section.questions.length === 1 ? 'question' : 'questions'}
+                              </span>
+                            </div>
+                            <div className="section-card-body">
+                              {section.questions.map((pq) => {
+                                continuousCounter += 1;
+                                sectionCounter += 1;
+                                const n =
+                                  paper.metadata.numberingMode === 'continuous'
+                                    ? continuousCounter
+                                    : sectionCounter;
+                                const displayNum =
+                                  pq.customNumber || formatNumberForScript(n, paper.metadata.numeralScript);
+                                const correctOpts =
+                                  pq.type === 'mcq' ? pq.options.filter((o) => o.isCorrect) : [];
+
+                                return (
+                                  <div key={pq.id} className="paper-q-row">
+                                    <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+                                      <div style={{ display: 'flex', gap: 6, flex: 1, minWidth: 0 }}>
+                                        <span className="paper-q-num">{displayNum}.</span>
+                                        <div
+                                          style={{
+                                            fontSize: 12.5,
+                                            color: 'var(--ink-secondary)',
+                                            overflow: 'hidden',
+                                            textOverflow: 'ellipsis',
+                                            display: '-webkit-box',
+                                            WebkitLineClamp: 2,
+                                            WebkitBoxOrient: 'vertical',
+                                            lineHeight: 1.4,
+                                          }}
+                                        >
+                                          {pq.text}
+                                        </div>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        className="btn btn-ghost btn-icon"
+                                        style={{ width: 26, height: 26, flexShrink: 0 }}
+                                        title="Edit question & answer key"
+                                        onClick={() => setEditingPQ({ sectionId: section.id, pq })}
+                                      >
+                                        <Pencil size={13} />
+                                      </button>
+                                    </div>
+
+                                    {correctOpts.length > 0 && (
+                                      <div style={{ fontSize: 11.5, color: 'var(--success)', fontWeight: 600 }}>
+                                        Marked correct:{' '}
+                                        {correctOpts.map((o) => `${formatOptionBadge(o.label)} ${o.text}`).join(', ')}
+                                      </div>
+                                    )}
+
+                                    <textarea
+                                      className="textarea"
+                                      rows={2}
+                                      data-answer-input={pq.id}
+                                      style={{
+                                        fontSize: 12.5,
+                                        lineHeight: 1.45,
+                                        fontFamily: 'var(--font-sans-bn)',
+                                        padding: '7px 9px',
+                                      }}
+                                      placeholder="Write answer / teacher note for this question…"
+                                      value={pq.answerNote ?? ''}
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        patchSections(
+                                          paper.sections.map((s) =>
+                                            s.id === section.id
+                                              ? {
+                                                  ...s,
+                                                  questions: s.questions.map((item) =>
+                                                    item.id === pq.id ? { ...item, answerNote: val } : item
+                                                  ),
+                                                }
+                                              : s
+                                          )
+                                        );
+                                      }}
+                                    />
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+
+                    <div className="field">
+                      <label className="field-label" htmlFor="pb-answer-sheet-notes">
+                        General Answer Key Notes (Optional)
+                      </label>
+                      <textarea
+                        id="pb-answer-sheet-notes"
+                        className="textarea"
+                        rows={3}
+                        style={{ fontFamily: 'var(--font-sans-bn)', lineHeight: 1.48 }}
+                        placeholder="Optional marking scheme notes, rubric, or extra instructions for evaluators…"
+                        value={paper.answerSheetNotes ?? ''}
+                        onChange={(e) =>
+                          onUpdatePaper({
+                            ...paper,
+                            answerSheetNotes: e.target.value,
+                            updatedAt: new Date().toISOString(),
+                          })
+                        }
+                      />
+                    </div>
+                  </>
+                );
+              })()}
+
               {tab === 'sections' && (
                 <>
                   {paper.sections.map((section, sIdx) => {
@@ -944,7 +1147,8 @@ export function PaperBuilderView({
           <div className="preview-toolbar no-print">
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, fontWeight: 600, color: 'var(--ink-secondary)' }}>
               <Eye size={15} />
-              Live A4 Preview · {pageCount} {pageCount === 1 ? 'Page' : 'Pages'} (210 × 297 mm)
+              {tab === 'answers' ? 'Live A4 Answer Sheet' : 'Live A4 Preview'} · {pageCount}{' '}
+              {pageCount === 1 ? 'Page' : 'Pages'} (210 × 297 mm)
             </div>
             <div className="segmented">
               {[0.58, 0.76, 0.92, 1].map((z) => (
@@ -963,6 +1167,7 @@ export function PaperBuilderView({
           <div className="preview-scroll">
             <A4PaperPreview
               paper={paper}
+              mode={tab === 'answers' ? 'answer_sheet' : 'question_paper'}
               zoom={zoom}
               exportContainerRef={exportContainerRef}
               onPageCountChange={setPageCount}
@@ -1018,6 +1223,7 @@ export function PaperBuilderView({
             subQuestions: editingPQ.pq.subQuestions,
             matchPairs: editingPQ.pq.matchPairs,
             marks: editingPQ.pq.marks,
+            answerNote: editingPQ.pq.answerNote,
             tags: [],
           }}
           onSave={(q) => {
@@ -1030,6 +1236,7 @@ export function PaperBuilderView({
               subQuestions: q.subQuestions,
               matchPairs: q.matchPairs,
               marks: q.marks,
+              answerNote: q.answerNote,
             };
             patchSections(
               paper.sections.map((s) =>

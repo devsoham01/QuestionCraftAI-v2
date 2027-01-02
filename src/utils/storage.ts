@@ -8,7 +8,8 @@ const STORAGE_KEYS = {
   activePaperId: 'questioncraft_active_paper_v1',
 };
 
-export const MAX_OCR_HISTORY = 5;
+export const MAX_OCR_HISTORY = 3;
+export const MAX_SAVED_PAPERS = 3;
 const MAX_THUMB_DATA_URL_LEN = 150_000;
 
 function readJSON<T>(key: string, fallback: T): T {
@@ -82,7 +83,7 @@ export function loadOCRDocuments(): OCRDocument[] {
 }
 
 export function saveOCRDocuments(docs: OCRDocument[]): void {
-  // Keep strictly the 5 most recent OCR extractions and strip any large raw image blobs
+  // Keep strictly the 3 most recent OCR extractions and strip any large raw image blobs
   const capped = docs.slice(0, MAX_OCR_HISTORY).map(sanitizeOCRDocForStorage);
   if (writeJSON(STORAGE_KEYS.ocrDocs, capped)) return;
 
@@ -201,11 +202,11 @@ export function loadPapers(): QuestionPaper[] {
   if (existing.length === 0) {
     return [createBlankPaper('Semester I Examination Paper')];
   }
-  return existing;
+  return existing.slice(0, MAX_SAVED_PAPERS);
 }
 
 export function savePapers(papers: QuestionPaper[]): void {
-  writeWithOCRQuotaRetry(STORAGE_KEYS.papers, papers);
+  writeWithOCRQuotaRetry(STORAGE_KEYS.papers, papers.slice(0, MAX_SAVED_PAPERS));
 }
 
 export function loadActivePaperId(): string | null {

@@ -168,6 +168,8 @@ export interface PaperQuestion {
   matchPairs: MatchPair[];
   marks: number;
   customNumber?: string;
+  /** Teacher-only answer key / marking note (never printed on the student Question Paper) */
+  answerNote?: string;
 }
 
 export interface PaperSection {
@@ -183,6 +185,8 @@ export interface QuestionPaper {
   metadata: ExamMetadata;
   instructions: string[];
   sections: PaperSection[];
+  /** Optional general answer key notes displayed on the Answer Sheet tab/export */
+  answerSheetNotes?: string;
   createdAt: string;
   updatedAt: string;
 }
